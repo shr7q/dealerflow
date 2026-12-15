@@ -62,8 +62,7 @@ def test_inline_form_is_sent_once(site, inquire):
     assert site.submissions == [
         {"FirstName": "Synthetic", "LastName": "Person", "Email": "synthetic@example.test", "Phone": "555-555-0100"}
     ]
-    # Receipt checking is not built yet, so this must not claim success.
-    assert (result.stage, result.status) == (Stage.VERIFICATION, Status.SUBMITTED_UNCONFIRMED)
+    assert (result.stage, result.status) == (Stage.VERIFICATION, Status.CONFIRMED)
     assert result.submission_attempted
 
 
@@ -167,6 +166,27 @@ def test_unanswerable_required_fields_stop_the_run(site, inquire, extra, reason)
     assert result.status is Status.VALIDATION_FAILED
     assert reason in result.failure_reason
     assert site.submissions == []
+
+
+@pytest.mark.parametrize(
+    "control",
+    [
+        '<label><input type="radio" name="how" value="p" required> Phone</label>'
+        '<label><input type="radio" name="how" value="e" required> Email</label>',
+        '<label>Preferred contact* <select name="how"><option value="">Pick</option>'
+        '<option value="p">Phone</option><option value="e">Email</option></select></label>',
+    ],
+)
+def test_required_contact_preference_is_email(site, inquire, control):
+    inquire(form(control))
+    assert site.submissions[0]["how"] == "e"
+
+
+def test_missed_forms_are_explained(inquire):
+    result = inquire(f"<button>Check Availability</button>{form(heading='Schedule service', button='Submit')}")
+    (miss,) = result.rejected_candidates
+    assert "after 'check availability'" in miss.reason and "another purpose ('schedule')" in miss.reason
+    assert any("form-miss" in path for path in result.artifacts)
 
 
 def test_optional_marketing_consent_is_unticked(site, inquire):

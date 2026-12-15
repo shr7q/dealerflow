@@ -7,7 +7,9 @@ contact details are only typed after the AUTHORIZATION stage has passed.
 import logging
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Frame, Locator, Page
@@ -50,6 +52,7 @@ SEND = re.compile(
 )
 NOT_SEND = re.compile(r"\b(close|cancel|reset|clear|back|next|continue|upload|call)\b")
 CONSENT = re.compile(r"\b(agree|consent|receive|opt in|subscribe|offers|marketing|text messages?)\b")
+EMAIL_CHOICE = re.compile(r"^(by )?e ?mail( me)?$")  # preferred contact method
 IMPLIED_TERMS = re.compile(r"\bby (submitting|clicking|providing|pressing)\b(?! this box)", re.I)
 DECLINE_COOKIES = re.compile(r"^\s*(deny|reject|decline)\b|necessary (cookies )?only", re.I)
 STATE_ZIP = re.compile(
@@ -72,6 +75,7 @@ DESCRIBE = """(els, [FIELDS, BUTTONS]) => els.map((el, index) => {
     fields: [...el.querySelectorAll(FIELDS)].map((f, i) => ({
       index: i, tag: f.tagName.toLowerCase(), type: f.type || '', value: f.value || '', checked: !!f.checked,
       group: f.name || '',
+      options: f.tagName === 'SELECT' ? [...f.options].map(o => [o.value, o.text]) : [],
       label: [...(f.labels || [])].map(text).join(' ') || f.getAttribute('aria-label') || byId(f.getAttribute('aria-labelledby')) || f.placeholder || '',
       hints: [f.name, f.id, f.autocomplete, f.placeholder].filter(Boolean).join(' '),
       required: f.required || f.getAttribute('aria-required') === 'true',
@@ -98,6 +102,7 @@ class InquiryForm:
     purpose: str
     fields: tuple[Field, ...]
     submit_index: int
+    choices: tuple[tuple[int, str | None], ...]  # "contact me by email"; option for a select
     opt_outs: tuple[int, ...]  # pre-ticked marketing boxes to untick
     zip_code: str | None
     implied_terms: bool
@@ -115,6 +120,8 @@ def field_kind(field: dict) -> str | None:
     """Map a field to contact data by what it is called, not only by its type."""
     if field["type"] in ("checkbox", "radio", "file", "password", "submit", "button", "image"):
         return None
+    if field["tag"] == "select":  # its label can include every option, such as "Email"
+        return None
     name = split_words(f"{field['label']} {field['hints']}")
     if re.search(r"\b(zip|zipcode|postal)\b", name):  # some sites type this as "tel"
         return "zip"
@@ -124,8 +131,6 @@ def field_kind(field: dict) -> str | None:
         return "phone"
     if field["tag"] == "textarea":
         return "comments"
-    if field["tag"] == "select":
-        return None
     if re.search(r"\b(first|fname|firstname|given)\b", name):
         return "first_name"
     if re.search(r"\b(last|lname|lastname|surname|family)\b", name):
@@ -139,22 +144,35 @@ def is_required(field: dict) -> bool:
     return field["required"] or "*" in field["label"]
 
 
-def form_score(raw: dict) -> int:
-    """How clearly this is a vehicle inquiry. Zero means it is not one."""
+def form_problem(raw: dict) -> str | None:
+    """Why this is not a usable vehicle inquiry form, or None if it is."""
     shown = [f for f in raw["fields"] if f["shown"]]
     kinds = {field_kind(f) for f in shown}
     submit = pick_submit(raw["buttons"])
-    if not raw["shown"] or submit is None or any(f["type"] == "password" for f in shown):
-        return 0
+    if not raw["shown"]:
+        return "not visible"
+    if any(f["type"] == "password" for f in shown):
+        return "asks for a password"
     if not kinds & {"email", "phone"} or not kinds & {"first_name", "full_name"}:
+        return "does not ask for a name and an email or phone"
+    if submit is None:
+        return f"no send button among {[b['text'][:30] for b in raw['buttons'] if b['shown']]}"
+    said = split_words(f"{raw['headings']} {submit['text']} {raw['names']}")
+    if other := OTHER_PURPOSE.search(said):
+        return f"has another purpose ({other.group()!r})"
+    if not INQUIRY.search(said):
+        return "does not say it is an inquiry"
+    return None
+
+
+def form_score(raw: dict) -> int:
+    """How clearly this is a vehicle inquiry. Zero means it is not one."""
+    if form_problem(raw):
         return 0
-    said = split_words(f"{raw['headings']} {submit['text']}")
-    if OTHER_PURPOSE.search(f"{said} {split_words(raw['names'])}"):
-        return 0
+    said = split_words(f"{raw['headings']} {pick_submit(raw['buttons'])['text']}")
     evidence = {m.group() for m in INQUIRY.finditer(said)}
-    if not evidence and not INQUIRY.search(split_words(raw["names"])):
-        return 0
-    return 10 + 10 * len(evidence) + 5 * raw["is_form"] + 5 * ("comments" in kinds)
+    comments = any(f["shown"] and field_kind(f) == "comments" for f in raw["fields"])
+    return 10 + 10 * len(evidence) + 5 * raw["is_form"] + 5 * comments
 
 
 def pick_submit(buttons: list[dict]) -> dict | None:
@@ -186,8 +204,13 @@ def dealer_zip(page: Page) -> str | None:
 # --- Finding ---------------------------------------------------------------
 
 
-def find_form(page: Page, timeout_seconds: float) -> InquiryForm:
-    """Return the visible inquiry form, opening it first if a button hides it."""
+def find_form(
+    page: Page, timeout_seconds: float, on_miss: Callable[[str], None] = lambda reason: None
+) -> InquiryForm:
+    """Return the visible inquiry form, opening it first if a button hides it.
+
+    on_miss is told why each attempt failed, while the page still shows it.
+    """
     vehicle_url = page.url
     _decline_cookies(page)
     best = _wait_for_form(page, min(timeout_seconds, CONTENT_WAIT_SECONDS), or_opener=True)
@@ -201,6 +224,8 @@ def find_form(page: Page, timeout_seconds: float) -> InquiryForm:
         log.info("  opening %r", text)
         _click_opener(button)
         best = _wait_for_form(page, min(timeout_seconds, FORM_WAIT_SECONDS))
+        if best is None:
+            on_miss(f"after {text!r}: {_explain(page)}")
         for extra in page.context.pages:
             if extra != page:
                 extra.close()
@@ -208,6 +233,8 @@ def find_form(page: Page, timeout_seconds: float) -> InquiryForm:
             goto(page, vehicle_url)  # clear whatever that button opened
             _wait_for_form(page, min(timeout_seconds, FORM_WAIT_SECONDS), or_opener=True)
     if best is None:
+        if not tried:
+            on_miss(f"no button to open a form: {_explain(page)}")
         tried_text = ", ".join(sorted(tried)) or "none"
         raise StageStop(
             Status.FORM_NOT_FOUND, f"no vehicle inquiry form (buttons tried: {tried_text})"
@@ -215,7 +242,25 @@ def find_form(page: Page, timeout_seconds: float) -> InquiryForm:
     return _plan(page, *best)
 
 
-def _best_form(page: Page) -> tuple[Frame, dict] | None:
+def _explain(page: Page) -> str:
+    """What was on the page instead of a usable form."""
+    forms = [
+        f"{' '.join(raw['headings'].split())[:50] or 'untitled'!r} {form_problem(raw)}"
+        for _, raw in _visible_forms(page)
+        if raw["shown"] and any(f["shown"] for f in raw["fields"])
+    ]
+    frames = sorted({urlsplit(f.url).netloc for f in page.frames[1:]} - {""})
+    links = page.locator("a[href]").evaluate_all(
+        "els => els.filter(e => e.getClientRects().length).map(e => [e.innerText.trim(), e.href])"
+    )
+    away = [f"{text!r} -> {url[:100]}" for text, url in links if opener_score(text)]
+    return (
+        f"page {page.url[:100]}; tabs {len(page.context.pages)}; forms: {forms[:6]}; "
+        f"frames: {frames[:12]}; inquiry links: {away[:4]}"
+    )
+
+
+def _visible_forms(page: Page) -> list[tuple[Frame, dict]]:
     found = []
     for frame in page.frames:
         try:
@@ -225,9 +270,13 @@ def _best_form(page: Page) -> tuple[Frame, dict] | None:
         except PlaywrightError as exc:  # frames come and go while a page loads
             log.debug("frame skipped: %s", first_line(exc))
             continue
-        found += [(form_score(raw), frame, raw) for raw in raws]
-    score, frame, raw = max(found, key=lambda f: f[0], default=(0, None, None))
-    return (frame, raw) if score else None
+        found += [(frame, raw) for raw in raws]
+    return found
+
+
+def _best_form(page: Page) -> tuple[Frame, dict] | None:
+    best = max(_visible_forms(page), key=lambda f: form_score(f[1]), default=None)
+    return best if best and form_score(best[1]) else None
 
 
 def _wait_for_form(page: Page, limit: float, or_opener: bool = False):
@@ -285,6 +334,7 @@ def _decline_cookies(page: Page) -> None:
 def _plan(page: Page, frame: Frame, raw: dict) -> InquiryForm:
     """Decide every value now, so problems surface before anything is typed."""
     fields, kinds, opt_outs = [], set(), []
+    choices: dict[int, str | None] = {}
     zip_code = None
     shown = [f for f in raw["fields"] if f["shown"]]
     for field in shown:
@@ -297,7 +347,12 @@ def _plan(page: Page, frame: Frame, raw: dict) -> InquiryForm:
                 opt_outs.append(field["index"])
         elif field["type"] == "radio":
             group = [f for f in shown if f["type"] == "radio" and f["group"] == field["group"]]
-            if required and not any(f["checked"] for f in group):
+            if not any(is_required(f) for f in group) or any(f["checked"] for f in group):
+                continue
+            by_email = next((f["index"] for f in group if EMAIL_CHOICE.match(words(f["label"]))), None)
+            if by_email is not None:
+                choices[by_email] = None
+            else:
                 raise StageStop(Status.VALIDATION_FAILED, f"form requires a choice: {label}")
         elif kind == "zip":
             if required:
@@ -312,6 +367,10 @@ def _plan(page: Page, frame: Frame, raw: dict) -> InquiryForm:
             fields.append(Field(field["index"], kind, required))
             kinds.add(kind)
         elif kind is None and required and not field["value"]:
+            by_email = next((v for v, t in field["options"] if EMAIL_CHOICE.match(words(t))), None)
+            if by_email is not None:
+                choices[field["index"]] = by_email
+                continue
             raise StageStop(Status.VALIDATION_FAILED, f"required field not understood: {label}")
     submit = pick_submit(raw["buttons"])
     return InquiryForm(
@@ -320,6 +379,7 @@ def _plan(page: Page, frame: Frame, raw: dict) -> InquiryForm:
         purpose=" ".join(f"{raw['headings']} [{submit['text']}]".split())[:120],
         fields=tuple(fields),
         submit_index=submit["index"],
+        choices=tuple(choices.items()),
         opt_outs=tuple(opt_outs),
         zip_code=zip_code,
         implied_terms=bool(IMPLIED_TERMS.search(raw["text"])),
@@ -342,6 +402,11 @@ def fill_form(form: InquiryForm, contact: Contact) -> None:
     inputs = form.container.locator(FIELDS)
     for field in form.fields:
         _type(inputs.nth(field.index), field.kind, values[field.kind])
+    for index, option in form.choices:
+        if option is None:
+            inputs.nth(index).evaluate("e => e.click()")  # the real radio is often hidden
+        else:
+            inputs.nth(index).select_option(option)
     for index in form.opt_outs:
         inputs.nth(index).evaluate("e => { if (e.checked) e.click(); }")
 

@@ -52,3 +52,24 @@ typed or sent. All six ended with `DRY_RUN_COMPLETE`.
 | earnhardtford.com | Confirm Availability | No |
 | paragonhonda.com | Ask a Question | Yes, found |
 | bobbyrahalhonda.com | Confirm Availability | Yes, found |
+
+## 2026-12-14: the 13 other refused sites (visible browser)
+
+One dry run each; nothing typed or sent. All 13 homepages loaded. Run before the
+Phase 4 changes, and not repeated since.
+
+| Site | Furthest point | Outcome |
+|---|---|---|
+| normreeveshondacerritos.com | Form | `DRY_RUN_COMPLETE` (Check Availability) |
+| germaintoyotaofcolumbus.com | Form | `DRY_RUN_COMPLETE` (Message Us) |
+| jimellischevrolet.com | Form | `DRY_RUN_COMPLETE` (Message Us) |
+| billbrownford.com | Form | `VALIDATION_FAILED`: required contact preference |
+| davesmith.com | Vehicle page | `FORM_NOT_FOUND` |
+| mcgrathhondaelgin.com | Vehicle page | `FORM_NOT_FOUND` |
+| kendalltoyota.com | Vehicle page | `FORM_NOT_FOUND` |
+| autonationfordwestlake.com | Vehicle page | `FORM_NOT_FOUND` |
+| herbchambers.com | Vehicle page | `FORM_NOT_FOUND` |
+| keyeshonda.com | Vehicle page | `FORM_NOT_FOUND` |
+| capitolhonda.com | Vehicle page | `FORM_NOT_FOUND` |
+| toyotaofnaperville.com | Inventory | `VEHICLE_NOT_FOUND`: lists models, not vehicles |
+| planethonda.com | Inventory | `BLOCKED`: vehicle stage returned 403 |

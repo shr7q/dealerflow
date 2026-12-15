@@ -4,18 +4,19 @@ import logging
 import time
 import uuid
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from dealerflow.browser import BrowserSession, first_line, goto
-from dealerflow.config import FIXTURE_CONTACT, Settings, is_loopback
+from dealerflow.config import FIXTURE_CONTACT, Contact, Settings, is_loopback
 from dealerflow.discovery import Discovery
 from dealerflow.forms import InquiryForm, fill_form, find_form, send_once
-from dealerflow.models import Mode, RunResult, Stage, StageRecord, StageStop, Status
+from dealerflow.models import Mode, Rejection, RunResult, Stage, StageRecord, StageStop, Status
 from dealerflow.reporting import write_report
+from dealerflow.verification import verify_receipt, visible_lines
 
 log = logging.getLogger(__name__)
 
@@ -27,6 +28,12 @@ class RunContext:
     session: BrowserSession
     run_dir: Path
     form: InquiryForm | None = None
+    text_before: list[str] = field(default_factory=list)
+
+    @property
+    def contact(self) -> Contact:
+        live = self.settings.mode is Mode.AUTHORIZED_LIVE
+        return self.settings.live.contact if live else FIXTURE_CONTACT
 
 
 # Returns a short detail to record, or raises StageStop to end the run.
@@ -66,7 +73,16 @@ def open_vehicle(ctx: RunContext) -> str:
 
 
 def inspect_form(ctx: RunContext) -> str:
-    ctx.form = find_form(ctx.session.page, ctx.settings.timeout_seconds)
+    page = ctx.session.page
+
+    def on_miss(reason: str) -> None:
+        log.info("  no form %s", reason)
+        ctx.result.rejected_candidates.append(Rejection(Stage.FORM, page.url, reason))
+        path = ctx.run_dir / f"form-miss-{len(ctx.result.artifacts) + 1}.png"
+        if ctx.session.screenshot(path):
+            ctx.result.artifacts.append(str(path))
+
+    ctx.form = find_form(page, ctx.settings.timeout_seconds, on_miss)
     kinds = ", ".join(field.kind for field in ctx.form.fields)
     terms = "; sending implies agreeing to its terms" if ctx.form.implied_terms else ""
     return f"found {ctx.form.purpose!r} ({kinds}){terms}"
@@ -89,11 +105,17 @@ def authorize(ctx: RunContext) -> str:
 
 
 def submit(ctx: RunContext) -> str:
-    live = ctx.settings.live
-    contact = live.contact if ctx.settings.mode is Mode.AUTHORIZED_LIVE else FIXTURE_CONTACT
-    fill_form(ctx.form, contact)
+    fill_form(ctx.form, ctx.contact)
+    ctx.text_before = visible_lines(ctx.session.page)
     send_once(ctx.form, ctx.result)
     return "submit pressed once"
+
+
+def verify(ctx: RunContext) -> str:
+    page = ctx.session.page
+    evidence = verify_receipt(page, ctx.text_before, ctx.contact, ctx.settings.timeout_seconds)
+    ctx.result.receipt_evidence = evidence
+    raise StageStop(Status.CONFIRMED, f"site acknowledged: {evidence}")
 
 
 HANDLERS: dict[Stage, StageHandler] = {
@@ -104,6 +126,7 @@ HANDLERS: dict[Stage, StageHandler] = {
     Stage.FORM: inspect_form,
     Stage.AUTHORIZATION: authorize,
     Stage.SUBMISSION: submit,
+    Stage.VERIFICATION: verify,
 }
 
 
@@ -116,7 +139,7 @@ def run(settings: Settings, handlers: Mapping[Stage, StageHandler] = HANDLERS) -
         for stage in Stage:
             if stage is Stage.REPORT or not _run_stage(stage, handlers.get(stage), ctx):
                 break
-        result.artifacts = ctx.session.save_artifacts(ctx.run_dir)
+        result.artifacts += ctx.session.save_artifacts(ctx.run_dir)
     finally:
         ctx.session.close()
     result.elapsed_seconds = round(time.monotonic() - started, 3)

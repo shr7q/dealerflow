@@ -64,8 +64,10 @@ def test_cli_writes_matching_report(site, tmp_path, capsys):
     assert printed["mode"] == "fixture"
 
 
-def test_stages_run_in_order_and_fixture_never_counts_as_live(settings):
-    result = run(settings(), stubbed(VERIFICATION=stop(Status.CONFIRMED)))
+def test_full_fixture_run_is_confirmed_but_never_counts_as_live(site, settings):
+    result = run(settings())
+    assert len(site.submissions) == 1
+    assert "received your inquiry" in result.receipt_evidence
     assert [r.stage for r in result.stages] == list(Stage)
     assert result.status is Status.CONFIRMED
     assert result.to_dict()["counts_toward_live_target"] is False
@@ -89,10 +91,10 @@ def test_unapproved_host_never_reaches_submission(site, tmp_path, approved):
 
 
 def test_missing_verdict_is_not_success(settings):
-    result = run(settings(), stubbed(SUBMISSION=lambda ctx: "stub"))
+    result = run(settings(), stubbed(SUBMISSION=lambda ctx: "stub", VERIFICATION=lambda ctx: "stub"))
     assert result.status is Status.ERROR
     # Once something was really sent, the same gap must read as unconfirmed.
-    assert run(settings(), stubbed()).status is Status.SUBMITTED_UNCONFIRMED
+    assert run(settings(), stubbed(VERIFICATION=lambda ctx: "stub")).status is Status.SUBMITTED_UNCONFIRMED
 
 
 @pytest.mark.parametrize(

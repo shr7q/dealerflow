@@ -4,9 +4,12 @@ A deterministic command-line tool that walks a dealership website from its
 homepage to a new vehicle's details page, sends one authorized test inquiry and
 reports whether the site confirmed receipt. It makes no LLM calls.
 
-**Status: Phases 0 to 3.** The tool finds a new vehicle, finds its inquiry form and
-can send it once. Receipt checking is not built yet, so every sent inquiry is
-reported as `SUBMITTED_UNCONFIRMED`. Do not run it live until that is done.
+**Status: Phases 0 to 4.** The whole flow works against the local test site. No
+inquiry has been sent to a real dealership yet.
+
+A run is `CONFIRMED` only when text that appeared after submitting acknowledges
+the inquiry. A vanished form, a new page or a bare "Thank you" is reported as
+`SUBMITTED_UNCONFIRMED`. Submit is never pressed twice in a run.
 
 See [docs/evaluation.md](docs/evaluation.md) for sites tried and
 [docs/troubleshooting.md](docs/troubleshooting.md) for problems and fixes.

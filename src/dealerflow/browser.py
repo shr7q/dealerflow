@@ -50,16 +50,21 @@ class BrowserSession:
             self._context.tracing.start(screenshots=True, snapshots=True)
         self._page = self._context.new_page()
 
-    def save_artifacts(self, directory: Path) -> list[str]:
+    def screenshot(self, path: Path) -> bool:
         """Best effort: a failed screenshot must not change the run's outcome."""
+        try:
+            self.page.screenshot(path=path, timeout=ARTIFACT_TIMEOUT_MS)
+            return True
+        except PlaywrightError as exc:
+            log.warning("screenshot failed: %s", first_line(exc))
+            return False
+
+    def save_artifacts(self, directory: Path) -> list[str]:
         saved = []
         if self._page is not None:
             path = directory / "final.png"
-            try:
-                self._page.screenshot(path=path, timeout=ARTIFACT_TIMEOUT_MS)
+            if self.screenshot(path):
                 saved.append(str(path))
-            except PlaywrightError as exc:
-                log.warning("screenshot failed: %s", first_line(exc))
         if self._context is not None and self._settings.trace:
             path = directory / "trace.zip"
             try:

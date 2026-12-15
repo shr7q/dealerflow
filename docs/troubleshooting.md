@@ -1,6 +1,6 @@
 # Troubleshooting log
 
-## 1. Most sites refuse the headless browser (worked on every site retried)
+## 1. Most sites refuse the headless browser (every homepage now loads)
 
 - **Observed:** with headless Chromium, 16 of 23 sites returned HTTP 403, 15 of
   them on the first page.
@@ -8,7 +8,8 @@
 - **Tried:** three refused sites with different refusal pages were opened once
   each with `--headed`: same machine, network and code, ordinary visible window.
 - **Result:** all three loaded and reached a vehicle page, which points to
-  headless mode as the cause. The other 13 have not been retried.
+  headless mode as the cause. The other 13 were then opened once each the same
+  way: every homepage loaded, though planethonda.com refused a later page.
 - **Change:** a visible window is now the default; `--no-headed` turns it off.
 - **Limits:** nothing is disguised, and no CAPTCHA is solved. A site that still
   refuses is reported as `BLOCKED`. Visible mode needs a desktop session.
@@ -31,3 +32,21 @@
 - **Change:** each label is scored on its own and the best one counts.
 - **Check:** `test_one_bad_label_does_not_veto_a_shared_url`, and a rerun that
   opened the full inventory.
+
+## 4. No inquiry form found on seven sites (open)
+
+- **Observed:** seven of the 13 sites above reached a vehicle page but no form was
+  recognized, often after a button such as "Ask a Question" was pressed.
+- **Cause:** not established. The tool reloaded the page after each attempt, so
+  the evidence was lost.
+- **Change so far:** each miss now saves a screenshot, why each visible form was
+  turned down, and any inquiry links that lead to another page.
+- **Next:** repeat those dry runs and fix what they show.
+
+## 5. A required contact preference stopped a valid form (fixed, not rerun live)
+
+- **Observed:** billbrownford.com opened the right form, then stopped on a
+  required "Email" choice.
+- **Change:** a required contact preference is answered with email. Other
+  required choices still stop the run.
+- **Check:** `test_required_contact_preference_is_email`.
