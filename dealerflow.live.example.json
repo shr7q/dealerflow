@@ -1,0 +1,11 @@
+{
+  "authorized": false,
+  "authorized_by": "Who approved these live inquiries",
+  "approved_hosts": ["dealer.example"],
+  "contact": {
+    "first_name": "",
+    "last_name": "",
+    "phone": "",
+    "email": ""
+  }
+}

@@ -1,0 +1,120 @@
+"""Runs the stages in order and turns every outcome into one RunResult."""
+
+import logging
+import time
+import uuid
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+from dealerflow.browser import BrowserSession, first_line, goto
+from dealerflow.config import Settings, is_loopback
+from dealerflow.models import Mode, RunResult, Stage, StageRecord, StageStop, Status
+from dealerflow.reporting import write_report
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class RunContext:
+    settings: Settings
+    result: RunResult
+    session: BrowserSession
+    run_dir: Path
+
+
+# Returns a short detail to record, or raises StageStop to end the run.
+StageHandler = Callable[[RunContext], str]
+
+
+def initialize(ctx: RunContext) -> str:
+    ctx.run_dir.mkdir(parents=True, exist_ok=True)
+    ctx.session.open()
+    return "browser ready"
+
+
+def open_homepage(ctx: RunContext) -> str:
+    page = ctx.session.page
+    goto(page, ctx.settings.homepage_url)
+    # Dealers do redirect to other domains, so that alone is recorded, not fatal.
+    # Crossing between the local fixture and the internet always is.
+    if is_loopback(page.url) != is_loopback(ctx.settings.homepage_url):
+        raise StageStop(Status.ERROR, "redirect crossed the local/public boundary")
+    return f"opened {page.url}"
+
+
+def authorize(ctx: RunContext) -> str:
+    """The only gate to SUBMISSION."""
+    settings = ctx.settings
+    if settings.dry_run:
+        raise StageStop(Status.DRY_RUN_COMPLETE, "dry run: stopped before submission")
+    url = ctx.session.page.url
+    if settings.mode is Mode.FIXTURE and is_loopback(url):
+        return "local fixture"
+    # Re-checked here because redirects may have changed the host.
+    if settings.mode is Mode.AUTHORIZED_LIVE and settings.live and settings.live.approves(url):
+        return f"approved by {settings.live.authorized_by}"
+    raise StageStop(
+        Status.AUTHORIZATION_REQUIRED, "no live configuration approves this host; nothing was sent"
+    )
+
+
+HANDLERS: dict[Stage, StageHandler] = {
+    Stage.INITIALIZE: initialize,
+    Stage.HOMEPAGE: open_homepage,
+    Stage.AUTHORIZATION: authorize,
+}
+
+
+def run(settings: Settings, handlers: Mapping[Stage, StageHandler] = HANDLERS) -> RunResult:
+    started = time.monotonic()
+    run_id = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:6]}"
+    result = RunResult(run_id=run_id, mode=settings.mode, homepage_url=settings.homepage_url)
+    ctx = RunContext(settings, result, BrowserSession(settings), settings.output_dir / run_id)
+    try:
+        for stage in Stage:
+            if stage is Stage.REPORT or not _run_stage(stage, handlers.get(stage), ctx):
+                break
+        result.artifacts = ctx.session.save_artifacts(ctx.run_dir)
+    finally:
+        ctx.session.close()
+    result.elapsed_seconds = round(time.monotonic() - started, 3)
+    write_report(result, ctx.run_dir)
+    return result
+
+
+def _run_stage(stage: Stage, handler: StageHandler | None, ctx: RunContext) -> bool:
+    """Run one stage, record it, and return whether the run should continue."""
+    result = ctx.result
+    result.stage = stage
+    started = time.monotonic()
+    try:
+        if handler is None:
+            raise StageStop(Status.ERROR, f"{stage} stage is not implemented yet")
+        detail = handler(ctx)
+        if stage is Stage.VERIFICATION:
+            raise StageStop(Status.ERROR, "verification ended without a verdict")
+    except StageStop as stop:
+        result.status, detail = stop.status, stop.reason
+    except PlaywrightTimeout as exc:
+        result.status, detail = Status.TIMEOUT, first_line(exc)
+    except Exception as exc:
+        log.debug("stage %s failed", stage, exc_info=True)
+        result.status, detail = Status.ERROR, f"{type(exc).__name__}: {first_line(exc)}"
+    else:
+        _record(result, stage, True, started, detail)
+        return True
+    completed = result.status.exit_code == 0  # e.g. a dry run stopping on purpose
+    if not completed:
+        result.failure_reason = detail
+    _record(result, stage, completed, started, detail)
+    return False
+
+
+def _record(result: RunResult, stage: Stage, completed: bool, started: float, detail: str) -> None:
+    elapsed = round(time.monotonic() - started, 3)
+    result.stages.append(StageRecord(stage, completed, elapsed, detail))
+    log.info("%-13s %s (%.2fs) %s", stage, "ok  " if completed else "stop", elapsed, detail)

@@ -1,0 +1,140 @@
+import json
+
+import pytest
+
+from dealerflow.browser import BrowserSession
+from dealerflow.cli import main
+from dealerflow.config import Contact, LiveConfig, Settings, build_settings
+from dealerflow.models import Mode, Stage, StageStop, Status
+from dealerflow.workflow import HANDLERS, run
+
+
+@pytest.fixture
+def settings(site, tmp_path):
+    def make(path="/", **kwargs):
+        return build_settings(site.url + path, output_dir=tmp_path, **({"timeout_seconds": 10} | kwargs))
+
+    return make
+
+
+@pytest.fixture
+def closed(monkeypatch):
+    """Records whether a live browser was actually shut down."""
+    events = []
+    original = BrowserSession.close
+
+    def close(self):
+        browser = self._browser
+        original(self)
+        events.append(browser is None or not browser.is_connected())
+
+    monkeypatch.setattr(BrowserSession, "close", close)
+    return events
+
+
+def stubbed(**overrides):
+    """Real handlers, with no-op stand-ins for stages from later phases."""
+    stubs = {stage: lambda ctx: "stub" for stage in Stage if stage not in HANDLERS}
+    return stubs | HANDLERS | {Stage[name]: handler for name, handler in overrides.items()}
+
+
+def stop(status):
+    def handler(ctx):
+        raise StageStop(status, "stub verdict")
+
+    return handler
+
+
+def test_unbuilt_stage_is_reported_honestly(site, settings, closed):
+    result = run(settings())
+    assert (result.stage, result.status) == (Stage.INVENTORY, Status.ERROR)
+    assert "not implemented" in result.failure_reason
+    assert [r.stage for r in result.stages] == ["INITIALIZE", "HOMEPAGE", "INVENTORY", "REPORT"]
+    assert closed == [True]
+    assert site.submissions == []
+
+
+def test_cli_writes_matching_report(site, tmp_path, capsys):
+    assert main([site.url, "--output-dir", str(tmp_path), "--trace"]) == 1
+    printed = json.loads(capsys.readouterr().out)
+    run_dir = tmp_path / printed["run_id"]
+    assert json.loads((run_dir / "result.json").read_text()) == printed
+    assert {p.name for p in run_dir.iterdir()} == {"result.json", "final.png", "trace.zip"}
+    assert printed["mode"] == "fixture"
+
+
+def test_stages_run_in_order_and_fixture_never_counts_as_live(settings):
+    result = run(settings(), stubbed(VERIFICATION=stop(Status.CONFIRMED)))
+    assert [r.stage for r in result.stages] == list(Stage)
+    assert result.status is Status.CONFIRMED
+    assert result.to_dict()["counts_toward_live_target"] is False
+
+
+def test_dry_run_stops_before_submission(settings):
+    result = run(settings(dry_run=True), stubbed(SUBMISSION=lambda ctx: pytest.fail("submitted")))
+    assert (result.stage, result.status) == (Stage.AUTHORIZATION, Status.DRY_RUN_COMPLETE)
+    assert result.failure_reason is None
+
+
+@pytest.mark.parametrize("approved", [None, "other.example"])
+def test_unapproved_host_never_reaches_submission(site, tmp_path, approved):
+    # Mode is forced to a public one; the page itself is still the local fixture.
+    contact = Contact("Synthetic", "Person", "555-0100", "synthetic@example.test")
+    live = LiveConfig("Synthetic Approver", frozenset({approved}), contact) if approved else None
+    mode = Mode.AUTHORIZED_LIVE if live else Mode.DRY_RUN
+    forced = Settings(site.url, mode, output_dir=tmp_path, live=live)
+    result = run(forced, stubbed(SUBMISSION=lambda ctx: pytest.fail("submitted")))
+    assert result.status is Status.AUTHORIZATION_REQUIRED
+
+
+def test_missing_verdict_is_not_success(settings):
+    result = run(settings(), stubbed())
+    assert result.status is Status.ERROR
+
+
+@pytest.mark.parametrize(
+    "response, expected",
+    [
+        ((403, {}, "no"), Status.BLOCKED),
+        ((429, {}, "slow down"), Status.BLOCKED),
+        ((200, {}, "<title>Just a moment...</title>"), Status.BLOCKED),
+        ((503, {}, "<title>Just a moment...</title>"), Status.BLOCKED),
+        ((404, {}, "gone"), Status.ERROR),
+        ((500, {}, "oops"), Status.ERROR),
+        # An embedded CAPTCHA widget on a normal page is not a block.
+        ((200, {}, "<title>Example Motors</title><div class='g-recaptcha'></div>"), None),
+    ],
+)
+def test_homepage_classification(site, settings, response, expected):
+    site.overrides["/page"] = response
+    result = run(settings("/page"))
+    if expected is None:
+        assert result.stage is Stage.INVENTORY
+    else:
+        assert (result.stage, result.status) == (Stage.HOMEPAGE, expected)
+
+
+def test_hanging_site_times_out(settings, closed):
+    result = run(settings("/hang", timeout_seconds=1))
+    assert (result.stage, result.status) == (Stage.HOMEPAGE, Status.TIMEOUT)
+    assert result.elapsed_seconds < 10
+    assert closed == [True]
+
+
+def test_browser_dying_mid_run_is_classified(settings, closed):
+    def kill_browser(ctx):
+        ctx.session._browser.close()
+        return ctx.session.page.title()
+
+    result = run(settings(), stubbed(INVENTORY=kill_browser))
+    assert (result.stage, result.status) == (Stage.INVENTORY, Status.ERROR)
+    assert closed == [True]
+
+
+def test_interrupt_still_closes_browser(settings, closed):
+    def interrupt(ctx):
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        run(settings(), stubbed(INVENTORY=interrupt))
+    assert closed == [True]
