@@ -109,3 +109,24 @@ planethonda.com was not retried because it refused the visible browser too.
 15 reach a usable form: the 6 from Phase 3, 3 of the 13 refused sites on their
 first visible visit, and the 6 above. These sites were used to develop the tool,
 so this is not an estimate for unseen sites, and no receipt has been tested live.
+
+## 2026-12-14: 10 unseen sites
+
+Version `8a112b2`, one dry run each. The addresses were listed before any was
+opened, and the code was not changed during or after the run. Nothing was typed
+or sent.
+
+| Site | Outcome |
+|---|---|
+| tustintoyota.com | `DRY_RUN_COMPLETE` |
+| nissanofbowie.com | `DRY_RUN_COMPLETE` |
+| hyundaiofelpaso.com | `DRY_RUN_COMPLETE` |
+| courtesychev.com | `DRY_RUN_COMPLETE` |
+| subaruofportland.com | `DRY_RUN_COMPLETE` |
+| jimclicknissan.com | `DRY_RUN_COMPLETE` |
+| mikecalverttoyota.com | `DRY_RUN_COMPLETE` |
+| hondaofsantamonica.com | `BLOCKED`: inventory page returned 403 |
+| peoriaford.com | `FORM_NOT_FOUND`: inquiry button leads to a separate checkout site |
+| sandersonford.com | `FORM_NOT_FOUND`: no recognized inquiry button |
+
+7 of 10 reached a usable form. This does not measure confirmed submissions.
