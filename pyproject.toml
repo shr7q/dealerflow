@@ -1,0 +1,23 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "dealerflow"
+version = "0.1.0"
+description = "Deterministic dealership inquiry workflow tester"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["playwright>=1.49,<2"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10"]
+
+[project.scripts]
+dealerflow = "dealerflow.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dealerflow"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
