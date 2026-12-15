@@ -111,3 +111,14 @@ def test_site_rejection(outcome):
 def test_challenge_after_sending(site, outcome):
     site.overrides["/check"] = (403, {}, "<title>Just a moment...</title>")
     assert outcome("location = '/check'").status is Status.BLOCKED
+
+
+def test_failed_captcha_check_is_blocked(outcome):
+    result = outcome("out.textContent = 'There is an error with the reCAPTCHA. Please try again.'")
+    assert result.status is Status.BLOCKED
+    assert "reCAPTCHA" in result.failure_reason
+
+
+def test_standing_captcha_notice_is_not_a_block(outcome):
+    result = outcome("out.textContent = 'This site is protected by reCAPTCHA.'")
+    assert result.status is Status.SUBMITTED_UNCONFIRMED

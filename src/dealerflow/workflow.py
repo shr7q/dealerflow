@@ -7,7 +7,9 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from dealerflow.browser import BrowserSession, first_line, goto
@@ -46,9 +48,27 @@ def initialize(ctx: RunContext) -> str:
     return "browser ready"
 
 
+def www_variant(url: str) -> str | None:
+    """The same address with www. added, or None where that makes no sense."""
+    parts = urlsplit(url)
+    if is_loopback(url) or (parts.hostname or "").startswith("www."):
+        return None
+    return parts._replace(netloc=f"www.{parts.netloc}").geturl()
+
+
 def open_homepage(ctx: RunContext) -> str:
     page = ctx.session.page
-    goto(page, ctx.settings.homepage_url)
+    url = ctx.settings.homepage_url
+    try:
+        goto(page, url)
+    except PlaywrightError as exc:
+        # Some dealers only answer on www. Only a failed connection gets here:
+        # a site that answers with a refusal raises StageStop instead.
+        fallback = www_variant(url)
+        if "net::ERR_" not in str(exc) or fallback is None:
+            raise
+        log.info("  %s; trying the www address", first_line(exc))
+        goto(page, fallback)
     # Dealers do redirect to other domains, so that alone is recorded, not fatal.
     # Crossing between the local fixture and the internet always is.
     if is_loopback(page.url) != is_loopback(ctx.settings.homepage_url):

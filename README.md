@@ -45,21 +45,44 @@ Submit is never pressed twice in a run.
 Other options: `--no-headed`, `--timeout SECONDS`, `--output-dir DIR`, `--trace`,
 `--live-config FILE`.
 
-## Results so far
+## Sites tested live
 
-**No live inquiry has been sent yet, so there are no confirmed submissions.**
+On December 15, 2026 we sent one test inquiry to each of 10 dealerships.
+**7 of 10 confirmed receipt.**
 
-In dry runs, 7 of 10 dealerships the tool had never seen reached a usable inquiry
-form on the first try. Among the 23 sites used during development, 15 did. Every
-site and outcome is in [docs/evaluation.md](docs/evaluation.md).
+| Site | Result | What the site showed |
+|---|---|---|
+| nissanofbowie.com | `CONFIRMED` | "Thank you! An experienced Internet Manager will contact you shortly" |
+| hyundaiofelpaso.com | `CONFIRMED` | "We have received your information" |
+| courtesychev.com | `CONFIRMED` | "Thank you for submitting your information" |
+| sewellford.com | `CONFIRMED` | "Your information has been received" |
+| subaruofportland.com | `CONFIRMED` | "We have received your information" |
+| jimclicknissan.com | `CONFIRMED` | "Thank you! An experienced Internet Manager will contact you shortly" |
+| mikecalverttoyota.com | `CONFIRMED` | "Thank you! An experienced Internet Manager will contact you shortly" |
+| galpinford.com | `SUBMITTED_UNCONFIRMED` | Opened a payment calculator, with no acknowledgement |
+| tustintoyota.com | Refused (now reported as `BLOCKED`) | "There is an error with the reCAPTCHA" |
+| capitolhonda.com | `BLOCKED` | "There is an error with the reCAPTCHA" |
+
+These sites were chosen because an earlier dry run had reached a form on each, so
+7 of 10 is not a forecast for unseen sites. In a separate dry run on 10 unseen
+sites, 7 reached a usable form. Full log: [docs/evaluation.md](docs/evaluation.md).
 
 ## A blocker, and what we did
 
-With a headless browser, 16 of 23 sites refused access (HTTP 403). We reopened
-three of them with the same code in an ordinary visible window, and all three
-loaded. We then checked the other 13: every homepage loaded, though one site
-refused a later page. A visible window is now the default. More problems and
-fixes are in [docs/troubleshooting.md](docs/troubleshooting.md).
+On subaruofportland.com the form was filled in, but the tool stopped with "submit
+button cannot be pressed". The saved screenshot showed that a gift-card promotion
+had opened over the form.
+
+- **What we tried next:** if something covers an enabled submit button, the tool
+  now presses the button directly. It still stops if the button is disabled or a
+  CAPTCHA is showing.
+- **How we checked it:** tests cover all three cases. The stopped run had sent
+  nothing, so we ran the site again: it hit the same cover, pressed submit once,
+  and the site replied "We have received your information and a representative
+  will contact you shortly."
+
+More problems, including sites that refuse a headless browser, are in
+[docs/troubleshooting.md](docs/troubleshooting.md).
 
 ## Assumptions and limits
 

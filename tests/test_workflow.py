@@ -1,7 +1,10 @@
 import json
+from types import SimpleNamespace
 
 import pytest
+from playwright.sync_api import Error as PlaywrightError
 
+from dealerflow import workflow
 from dealerflow.browser import BrowserSession
 from dealerflow.cli import main
 from dealerflow.config import Contact, LiveConfig, Settings, build_settings
@@ -143,3 +146,46 @@ def test_interrupt_still_closes_browser(settings, closed):
     with pytest.raises(KeyboardInterrupt):
         run(settings(), stubbed(INVENTORY=interrupt))
     assert closed == [True]
+
+
+@pytest.mark.parametrize(
+    "url, expected",
+    [
+        ("https://dealer.com/new?a=1", "https://www.dealer.com/new?a=1"),
+        ("https://www.dealer.com", None),
+        ("http://127.0.0.1:8765/", None),
+    ],
+)
+def test_www_variant(url, expected):
+    assert workflow.www_variant(url) == expected
+
+
+def _open_with(monkeypatch, error):
+    """Run open_homepage against a site whose bare address fails with `error`."""
+    visited = []
+
+    def goto(page, url):
+        visited.append(url)
+        if "www." not in url:
+            raise error
+        page.url = url
+
+    monkeypatch.setattr(workflow, "goto", goto)
+    ctx = SimpleNamespace(
+        session=SimpleNamespace(page=SimpleNamespace(url="")),
+        settings=SimpleNamespace(homepage_url="https://dealer.com"),
+    )
+    return visited, ctx
+
+
+def test_failed_connection_falls_back_to_www(monkeypatch):
+    visited, ctx = _open_with(monkeypatch, PlaywrightError("net::ERR_CONNECTION_REFUSED at x"))
+    assert workflow.open_homepage(ctx) == "opened https://www.dealer.com"
+    assert visited == ["https://dealer.com", "https://www.dealer.com"]
+
+
+def test_refused_access_is_not_retried_on_www(monkeypatch):
+    visited, ctx = _open_with(monkeypatch, StageStop(Status.BLOCKED, "HTTP 403"))
+    with pytest.raises(StageStop):
+        workflow.open_homepage(ctx)
+    assert visited == ["https://dealer.com"]

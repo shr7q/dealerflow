@@ -458,23 +458,33 @@ def send_once(form: InquiryForm, result: RunResult) -> None:
     """Press submit at most once per run. Nothing here is ever retried."""
     if result.submission_attempted:
         raise RuntimeError("a submission was already attempted in this run")
-    if _visible_captcha(form):
+    if _visible_captcha(form.container):
         raise StageStop(Status.BLOCKED, "form requires a CAPTCHA")
     valid = form.container.evaluate("e => e.tagName !== 'FORM' || e.noValidate || e.checkValidity()")
     if not valid:
         raise StageStop(Status.VALIDATION_FAILED, "form reports invalid or missing values")
     button = form.container.locator(BUTTONS).nth(form.submit_index)
+    covered = False
     try:
         button.click(trial=True, timeout=CLICK_TIMEOUT_MS)  # checks only; does not click
     except PlaywrightError:
-        raise StageStop(Status.VALIDATION_FAILED, "submit button cannot be pressed") from None
+        # A promotion may have opened over the form. A CAPTCHA is never worked around.
+        if _visible_captcha(form.frame.page):
+            raise StageStop(Status.BLOCKED, "a CAPTCHA is in the way of the form") from None
+        covered = button.is_visible() and button.is_enabled()
+        if not covered:
+            raise StageStop(Status.VALIDATION_FAILED, "submit button cannot be pressed") from None
+        log.info("  something covers the submit button; pressing it directly")
     result.submission_attempted = True  # set first: a failed click may still have sent
-    button.click(timeout=CLICK_TIMEOUT_MS, no_wait_after=True)
+    if covered:
+        button.dispatch_event("click", timeout=CLICK_TIMEOUT_MS)
+    else:
+        button.click(timeout=CLICK_TIMEOUT_MS, no_wait_after=True)
 
 
-def _visible_captcha(form: InquiryForm) -> bool:
+def _visible_captcha(where: Locator | Page) -> bool:
     """A checkbox or puzzle the visitor must solve; invisible widgets do not count."""
-    widgets = form.container.locator(
+    widgets = where.locator(
         'iframe[src*="recaptcha"]:not([src*="size=invisible"]), iframe[src*="hcaptcha.com"]:not([src*="size=invisible"]), '
         'iframe[src*="challenges.cloudflare.com"]'
     )

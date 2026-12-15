@@ -261,6 +261,28 @@ def test_invisible_captcha_does_not_block(site, inquire):
     assert len(site.submissions) == 1
 
 
+COVER = '<div style="position:fixed;inset:0;background:#fff8">{}</div>'
+
+
+def test_promotion_over_the_submit_button(site, inquire):
+    assert inquire(form() + COVER.format("Win a gift card")).status is Status.CONFIRMED
+    assert len(site.submissions) == 1
+
+
+def test_captcha_over_the_submit_button_is_not_worked_around(site, inquire):
+    captcha = '<iframe src="/recaptcha/anchor?size=normal" width="300" height="80"></iframe>'
+    result = inquire(form() + COVER.format(captcha))
+    assert result.status is Status.BLOCKED
+    assert site.submissions == [] and not result.submission_attempted
+
+
+def test_disabled_submit_button_is_not_forced(site, inquire):
+    page = form().replace("<button", "<button disabled")
+    result = inquire(page)
+    assert result.status is not Status.CONFIRMED
+    assert site.submissions == [] and not result.submission_attempted
+
+
 def test_second_send_is_refused():
     result = RunResult("id", Mode.FIXTURE, "http://localhost", submission_attempted=True)
     with pytest.raises(RuntimeError):

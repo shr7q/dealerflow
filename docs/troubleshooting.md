@@ -59,3 +59,30 @@
 - **Check:** `test_required_contact_preference_is_email`.
 - **Rerun:** the preference no longer stops the run, but the same form also
   requires agreeing to marketing texts, where the tool stops on purpose.
+
+## 6. Some addresses only work with www (fixed)
+
+- **Observed:** hyundaiofelpaso.com refused the connection, though
+  www.hyundaiofelpaso.com works. subaruofportland.com does the same.
+- **Change:** if the connection itself fails, the tool tries the `www.` address
+  once. A site that answers with a refusal is not retried.
+- **Check:** tests for both cases, then both sites loaded from the short address.
+
+## 7. A failed CAPTCHA check was reported too vaguely (fixed)
+
+- **Observed:** tustintoyota.com answered the inquiry with "There is an error with
+  the reCAPTCHA", but the tool reported `SUBMITTED_UNCONFIRMED`.
+- **Change:** this is now `BLOCKED`, with the site's message as the reason. The
+  inquiry is not resent and the check is not worked around.
+- **Check:** `test_failed_captcha_check_is_blocked`, then capitolhonda.com gave the
+  same message and was reported as `BLOCKED`.
+
+## 8. A promotion covered the submit button (fixed)
+
+- **Observed:** subaruofportland.com's form was filled in, then the run stopped
+  with "submit button cannot be pressed". The screenshot showed a gift-card offer
+  over the form.
+- **Change:** a covered but enabled button is pressed directly. A disabled button
+  or a visible CAPTCHA still stops the run.
+- **Check:** a test for each case, then a second run, which was confirmed. The
+  first run had sent nothing.

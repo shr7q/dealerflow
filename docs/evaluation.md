@@ -1,7 +1,8 @@
 # Evaluation log
 
-Only observed results are listed. No inquiry form has been filled in or sent on any
-real site. Two dry runs did trigger a chat message; see the correction below.
+Only observed results are listed. Live inquiries were sent only on 2026-12-15 (last
+section). Before that, no inquiry form was filled in or sent on a real site, though
+two dry runs did trigger a chat message; see the correction below.
 
 ## 2026-12-14: view-only discovery (Phase 2)
 
@@ -130,3 +131,30 @@ or sent.
 | sandersonford.com | `FORM_NOT_FOUND`: no recognized inquiry button |
 
 7 of 10 reached a usable form. This does not measure confirmed submissions.
+
+## 2026-12-15: 10 live inquiries
+
+Visible browser, the assessment's test contact, at most one inquiry per site. Sites
+were chosen because an earlier dry run had reached a form, so this is not an
+estimate for unseen sites.
+
+| Site | Outcome | Notes |
+|---|---|---|
+| nissanofbowie.com | `CONFIRMED` | |
+| hyundaiofelpaso.com | `CONFIRMED` | Second run; the first could not connect |
+| courtesychev.com | `CONFIRMED` | |
+| sewellford.com | `CONFIRMED` | |
+| galpinford.com | `SUBMITTED_UNCONFIRMED` | Opened a payment calculator; no acknowledgement |
+| tustintoyota.com | `SUBMITTED_UNCONFIRMED` | Page showed a reCAPTCHA error; now reported as `BLOCKED` |
+| subaruofportland.com | `CONFIRMED` | Second run; in the first, a promotion covered submit |
+| jimclicknissan.com | `CONFIRMED` | |
+| mikecalverttoyota.com | `CONFIRMED` | |
+| capitolhonda.com | `BLOCKED` | reCAPTCHA error after submit |
+
+**7 of 10 confirmed.** Submit was pressed once on each site. Two sites were run
+twice, and only because the first run ended before submit was pressed. No inquiry
+was resent to the three sites that did not confirm.
+
+The code changed during the session: a `www.` fallback after Nissan of Bowie, the
+CAPTCHA label after Tustin Toyota, and covered submit buttons after Subaru of
+Portland's first run. See entries 6 to 8 in [troubleshooting.md](troubleshooting.md).

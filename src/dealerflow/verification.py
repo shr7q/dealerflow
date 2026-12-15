@@ -41,6 +41,12 @@ REJECTED = re.compile(
     r"(is )?(invalid|not valid)|must be)\b",
     re.I,
 )
+# Not the standing "protected by reCAPTCHA" notice, only a failed check.
+CAPTCHA_FAILED = re.compile(
+    r"captcha\b.{0,60}\b(errors?|fail\w*|invalid|try again|incorrect|expired)\b"
+    r"|\b(errors?|fail\w*|invalid|incorrect|expired)\b.{0,60}captcha\b",
+    re.I,
+)
 CHALLENGE_FRAMES = 'iframe[src*="recaptcha"][src*="bframe"], iframe[src*="hcaptcha.com"][src*="challenge"]'
 
 
@@ -88,7 +94,9 @@ def verify_receipt(page: Page, before: list[str], contact: Contact, timeout_seco
         fresh = [line for line in visible_lines(page) if line not in known]
         if receipt := receipt_in(fresh):
             return redact(receipt, contact)[:300]
-        rejection = next((line for line in fresh if REJECTED.search(line)), None)
+        rejection = next(
+            (line for line in fresh if CAPTCHA_FAILED.search(line) or REJECTED.search(line)), None
+        )
         now = time.monotonic()
         rejected_at = (rejected_at or now) if rejection else None
         if now >= deadline or (rejected_at and now - rejected_at >= REJECTION_GRACE_SECONDS):
@@ -97,8 +105,10 @@ def verify_receipt(page: Page, before: list[str], contact: Contact, timeout_seco
     if _challenged(page):
         raise StageStop(Status.BLOCKED, "site answered the submission with a challenge")
     if rejection:
+        blocked = "captcha" in rejection.lower()
         raise StageStop(
-            Status.VALIDATION_FAILED, f"site rejected the form: {redact(rejection, contact)[:200]}"
+            Status.BLOCKED if blocked else Status.VALIDATION_FAILED,
+            f"site rejected the form: {redact(rejection, contact)[:200]}",
         )
     raise StageStop(
         Status.SUBMITTED_UNCONFIRMED, "submit was pressed but the site showed no acknowledgement"
