@@ -47,9 +47,9 @@ def stop(status):
 
 def test_unbuilt_stage_is_reported_honestly(site, settings, closed):
     result = run(settings())
-    assert (result.stage, result.status) == (Stage.INVENTORY, Status.ERROR)
+    assert (result.stage, result.status) == (Stage.FORM, Status.ERROR)
     assert "not implemented" in result.failure_reason
-    assert [r.stage for r in result.stages] == ["INITIALIZE", "HOMEPAGE", "INVENTORY", "REPORT"]
+    assert [r.stage for r in result.stages] == ["INITIALIZE", "HOMEPAGE", "INVENTORY", "VEHICLE", "FORM", "REPORT"]
     assert closed == [True]
     assert site.submissions == []
 

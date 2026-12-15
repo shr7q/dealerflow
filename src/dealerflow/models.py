@@ -60,6 +60,15 @@ class StageRecord:
 
 
 @dataclass
+class Rejection:
+    """A page that was opened during discovery and turned out to be wrong."""
+
+    stage: Stage
+    url: str
+    reason: str
+
+
+@dataclass
 class RunResult:
     run_id: str
     mode: Mode
@@ -74,6 +83,7 @@ class RunResult:
     failure_reason: str | None = None
     artifacts: list[str] = field(default_factory=list)
     stages: list[StageRecord] = field(default_factory=list)
+    rejected_candidates: list[Rejection] = field(default_factory=list)
 
     @property
     def counts_toward_live_target(self) -> bool:

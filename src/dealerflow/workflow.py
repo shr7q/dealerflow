@@ -12,6 +12,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from dealerflow.browser import BrowserSession, first_line, goto
 from dealerflow.config import Settings, is_loopback
+from dealerflow.discovery import Discovery
 from dealerflow.models import Mode, RunResult, Stage, StageRecord, StageStop, Status
 from dealerflow.reporting import write_report
 
@@ -46,6 +47,22 @@ def open_homepage(ctx: RunContext) -> str:
     return f"opened {page.url}"
 
 
+def _discovery(ctx: RunContext) -> Discovery:
+    return Discovery(
+        ctx.session.page, ctx.settings.timeout_seconds, ctx.result.rejected_candidates
+    )
+
+
+def open_inventory(ctx: RunContext) -> str:
+    ctx.result.inventory_url = _discovery(ctx).find_inventory()
+    return f"opened {ctx.result.inventory_url}"
+
+
+def open_vehicle(ctx: RunContext) -> str:
+    ctx.result.vehicle_url = _discovery(ctx).find_vehicle()
+    return f"opened {ctx.result.vehicle_url}"
+
+
 def authorize(ctx: RunContext) -> str:
     """The only gate to SUBMISSION."""
     settings = ctx.settings
@@ -65,6 +82,8 @@ def authorize(ctx: RunContext) -> str:
 HANDLERS: dict[Stage, StageHandler] = {
     Stage.INITIALIZE: initialize,
     Stage.HOMEPAGE: open_homepage,
+    Stage.INVENTORY: open_inventory,
+    Stage.VEHICLE: open_vehicle,
     Stage.AUTHORIZATION: authorize,
 }
 

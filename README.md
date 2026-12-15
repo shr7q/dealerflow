@@ -4,9 +4,12 @@ A deterministic command-line tool that walks a dealership website from its
 homepage to a new vehicle's details page, sends one authorized test inquiry and
 reports whether the site confirmed receipt. It makes no LLM calls.
 
-**Status: Phases 0 and 1.** The CLI, browser lifecycle, workflow and reporting
-work. Inventory discovery and everything after it are not built yet, so every
-run that reaches the INVENTORY stage ends with `ERROR` and says so.
+**Status: Phases 0 to 2.** The tool finds the new-vehicle inventory and opens one
+vehicle page. Inquiry forms are not built yet, so a run that gets that far ends
+with `ERROR` at the FORM stage and says so.
+
+See [docs/evaluation.md](docs/evaluation.md) for sites tried and
+[docs/troubleshooting.md](docs/troubleshooting.md) for problems and fixes.
 
 ## Install
 
