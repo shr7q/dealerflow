@@ -33,20 +33,29 @@
 - **Check:** `test_one_bad_label_does_not_veto_a_shared_url`, and a rerun that
   opened the full inventory.
 
-## 4. No inquiry form found on seven sites (open)
+## 4. No inquiry form found on seven sites (three fixed)
 
-- **Observed:** seven of the 13 sites above reached a vehicle page but no form was
-  recognized, often after a button such as "Ask a Question" was pressed.
-- **Cause:** not established. The tool reloaded the page after each attempt, so
-  the evidence was lost.
-- **Change so far:** each miss now saves a screenshot, why each visible form was
-  turned down, and any inquiry links that lead to another page.
-- **Next:** repeat those dry runs and fix what they show.
+- **Observed:** seven sites reached a vehicle page but no form was recognized.
+- **First step:** the tool reloaded the page after each attempt and lost the
+  evidence, so it now saves a screenshot and the reason for every miss.
+- **Causes found and fixed:**
+  - The button was pressed before the page's scripts were ready. The tool now
+    waits for the page to load.
+  - Some form buttons carry a link and were skipped as navigation. They are now
+    accepted and preferred.
+  - A send button labelled "I'm Interested" was not recognized.
+- **Check:** one regression test for each, then a rerun. Capitol Honda, McGrath
+  Honda Elgin and AutoNation Ford Westlake now reach a usable form. Keyes Honda
+  reaches its form but stops at a consent box.
+- **Remaining:** chat-only buttons, multi-step questionnaires and buttons the
+  page does not expose are not supported.
 
-## 5. A required contact preference stopped a valid form (fixed, not rerun live)
+## 5. A required contact preference stopped a valid form (fixed)
 
 - **Observed:** billbrownford.com opened the right form, then stopped on a
   required "Email" choice.
 - **Change:** a required contact preference is answered with email. Other
   required choices still stop the run.
 - **Check:** `test_required_contact_preference_is_email`.
+- **Rerun:** the preference no longer stops the run, but the same form also
+  requires agreeing to marketing texts, where the tool stops on purpose.

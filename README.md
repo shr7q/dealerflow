@@ -4,8 +4,8 @@ A deterministic command-line tool that walks a dealership website from its
 homepage to a new vehicle's details page, sends one authorized test inquiry and
 reports whether the site confirmed receipt. It makes no LLM calls.
 
-**Status: Phases 0 to 4.** The whole flow works against the local test site. No
-inquiry has been sent to a real dealership yet.
+**Status: Phases 0 to 5.** The whole flow works against the local test site. No
+inquiry form has been sent to a real dealership yet.
 
 A run is `CONFIRMED` only when text that appeared after submitting acknowledges
 the inquiry. A vanished form, a new page or a bare "Thank you" is reported as
@@ -29,7 +29,8 @@ Requires Python 3.11+.
 
 A browser window opens by default, because many sites refuse a headless browser.
 Contact details are typed only after authorization passes, so a dry run never
-types anything.
+types anything. It does press buttons that open a form, and on some sites such a
+button starts a chat.
 
 JSON goes to stdout and progress to stderr. Each run also saves `result.json`
 and a screenshot in `artifacts/<run id>/`. Review artifacts before sharing them.

@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Frame, Locator, Page
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from dealerflow.browser import first_line, goto
 from dealerflow.config import Contact
@@ -23,6 +24,8 @@ log = logging.getLogger(__name__)
 
 MAX_OPENERS = 4  # buttons tried to reveal a form
 FORM_WAIT_SECONDS = 5.0
+LOAD_WAIT_SECONDS = 10.0
+SCRIPT_SETTLE_MS = 2_500  # buttons can be visible before their scripts respond
 CLICK_TIMEOUT_MS = 5_000
 CONTAINERS = "form, dialog, [role=dialog]"
 FIELDS = "input:not([type=hidden]), select, textarea"
@@ -38,17 +41,19 @@ OTHER_PURPOSE = re.compile(
     r"schedule|appointment|service|parts|financ\w*|credit|pre ?qualif\w*|pre ?approv\w*|"
     r"trade|apprais\w*|cash offer|sell|careers?|employment|text me|search|track|alerts?)\b"
 )
+# "Ask a question" ranks low because on some sites it starts a chat instead.
 OPENER_SCORES = (
     (re.compile(r"\b(confirm|check|verify) availability\b"), 50),
-    (re.compile(r"\b(ask|have) (us )?(a |any )?questions?\b|\binterested\b|\b[ei]nquir\w*\b"), 45),
+    (re.compile(r"\binterested\b|\b[ei]nquir\w*\b"), 45),
     (re.compile(r"\b(request|get|more) (more )?(info|information)\b"), 45),
-    (re.compile(r"\b(quote|e ?price|(best|internet|lowest|door|sale) price)\b"), 35),
+    (re.compile(r"\b(quote|e ?price|(best|internet|lowest|door|sale|today s) price)\b"), 35),
+    (re.compile(r"\b(ask|have) (us )?(a |any )?questions?\b"), 30),
     (re.compile(r"\bget details\b"), 25),
     (re.compile(r"\b(contact|email|message) (us|dealer|seller)\b"), 15),
 )
 NOT_AN_OPENER = re.compile(r"\b(payments?|lease|call|chat|text|directions|drop|save|60 second)\b")
 SEND = re.compile(
-    r"\b(submit|send|get|request|confirm|check|ask|contact|inquire)\b"
+    r"\b(submit|send|get|request|confirm|check|ask|contact|inquire|interested)\b"
 )
 NOT_SEND = re.compile(r"\b(close|cancel|reset|clear|back|next|continue|upload|call)\b")
 CONSENT = re.compile(r"\b(agree|consent|receive|opt in|subscribe|offers|marketing|text messages?)\b")
@@ -215,6 +220,8 @@ def find_form(
     _decline_cookies(page)
     best = _wait_for_form(page, min(timeout_seconds, CONTENT_WAIT_SECONDS), or_opener=True)
     tried: set[str] = set()
+    if best is None:
+        _let_scripts_start(page)
     while best is None and len(tried) < MAX_OPENERS:
         opener = _next_opener(page, tried)
         if opener is None:
@@ -232,6 +239,7 @@ def find_form(
         if best is None:
             goto(page, vehicle_url)  # clear whatever that button opened
             _wait_for_form(page, min(timeout_seconds, FORM_WAIT_SECONDS), or_opener=True)
+            _let_scripts_start(page)
     if best is None:
         if not tried:
             on_miss(f"no button to open a form: {_explain(page)}")
@@ -291,20 +299,31 @@ def _wait_for_form(page: Page, limit: float, or_opener: bool = False):
         page.wait_for_timeout(250)
 
 
+def _let_scripts_start(page: Page) -> None:
+    try:
+        page.wait_for_load_state("load", timeout=LOAD_WAIT_SECONDS * 1000)
+    except PlaywrightTimeout:
+        log.debug("page still loading; continuing")
+    page.wait_for_timeout(SCRIPT_SETTLE_MS)
+
+
 def _next_opener(page: Page, tried: set[str]) -> tuple[str, Locator] | None:
     buttons = page.locator(OPENERS)
     raw = buttons.evaluate_all(
         """els => els.map((e, i) => {
           const href = e.getAttribute('href') || '';
           // Only buttons that act on this page; the inquiry must come from here.
-          const local = !href || href.startsWith('#') || href.toLowerCase().startsWith('javascript:');
+          // Links that leave are skipped, but a <button> never navigates by its href;
+          // some sites use one there to name the form it opens.
+          const local = e.tagName === 'BUTTON' || !href || href.startsWith('#') || href.toLowerCase().startsWith('javascript:');
           return [i, (e.innerText || e.getAttribute('aria-label') || '').trim(),
-                  local && e.getClientRects().length > 0];
+                  local && e.getClientRects().length > 0, /form/i.test(href)];
         })"""
     )
     options = [
-        (opener_score(text), -i, words(text)) for i, text, usable in raw
-        if usable and words(text) not in tried
+        (opener_score(text) + (30 if names_form else 0), -i, words(text))
+        for i, text, usable, names_form in raw
+        if usable and opener_score(text) and words(text) not in tried
     ]
     score, position, text = max(options, default=(0, 0, ""))
     return (text, buttons.nth(-position)) if score else None

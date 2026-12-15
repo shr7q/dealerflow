@@ -1,6 +1,7 @@
 # Evaluation log
 
-Only observed results are listed. No inquiry has been sent to any site.
+Only observed results are listed. No inquiry form has been filled in or sent on any
+real site. Two dry runs did trigger a chat message; see the correction below.
 
 ## 2026-12-14: view-only discovery (Phase 2)
 
@@ -55,7 +56,7 @@ typed or sent. All six ended with `DRY_RUN_COMPLETE`.
 
 ## 2026-12-14: the 13 other refused sites (visible browser)
 
-One dry run each; nothing typed or sent. All 13 homepages loaded. Run before the
+One dry run each; no form filled in or sent. All 13 homepages loaded. Run before the
 Phase 4 changes, and not repeated since.
 
 | Site | Furthest point | Outcome |
@@ -73,3 +74,38 @@ Phase 4 changes, and not repeated since.
 | capitolhonda.com | Vehicle page | `FORM_NOT_FOUND` |
 | toyotaofnaperville.com | Inventory | `VEHICLE_NOT_FOUND`: lists models, not vehicles |
 | planethonda.com | Inventory | `BLOCKED`: vehicle stage returned 403 |
+
+### Correction: chat buttons
+
+On davesmith.com, "Ask a Question" is a chat button. Pressing it sent a canned
+message ("Connect me with sales regarding this vehicle") with no contact details.
+This happened in two dry runs. On keyeshonda.com, "Confirm Availability" opened a
+chat window and may have started a session in three visits. Question buttons now
+rank lower and buttons that name a form rank higher, which reduces this risk but
+does not remove it.
+
+## 2026-12-14: repeat visits (Phase 5)
+
+At most three more visits per site, with no form filled in or sent.
+planethonda.com was not retried because it refused the visible browser too.
+
+| Site | Latest result | Reason |
+|---|---|---|
+| schaumburgtoyota.com | `DRY_RUN_COMPLETE` | |
+| sewellford.com | `DRY_RUN_COMPLETE` | |
+| galpinford.com | `DRY_RUN_COMPLETE` | |
+| capitolhonda.com | `DRY_RUN_COMPLETE` | Fixed: send button says "I'm Interested" |
+| mcgrathhondaelgin.com | `DRY_RUN_COMPLETE` | Fixed: button was pressed too early |
+| autonationfordwestlake.com | `DRY_RUN_COMPLETE` | Fixed: form button carries a link |
+| keyeshonda.com | `VALIDATION_FAILED` | Form found; consent box looks required, not certain |
+| billbrownford.com | `VALIDATION_FAILED` | Form requires agreeing to marketing texts |
+| davesmith.com | `FORM_NOT_FOUND` | Button opens a chat; not visited again |
+| herbchambers.com | `FORM_NOT_FOUND` | Multi-step questionnaire from another company |
+| kendalltoyota.com | `FORM_NOT_FOUND` | Visible button not reachable as a page button |
+| toyotaofnaperville.com | `VEHICLE_NOT_FOUND` | Model buttons carry no links |
+
+### Where the 23 sites stand
+
+15 reach a usable form: the 6 from Phase 3, 3 of the 13 refused sites on their
+first visible visit, and the 6 above. These sites were used to develop the tool,
+so this is not an estimate for unseen sites, and no receipt has been tested live.

@@ -22,6 +22,7 @@ def form(extra="", heading="Ask about this vehicle", button="Send inquiry", attr
 def inquire(site, tmp_path, monkeypatch):
     """Runs the whole flow against a vehicle page with the given body."""
     monkeypatch.setattr(forms, "FORM_WAIT_SECONDS", 1.5)
+    monkeypatch.setattr(forms, "SCRIPT_SETTLE_MS", 300)
     monkeypatch.setattr(forms, "CONTENT_WAIT_SECONDS", 2.0)
 
     def go(body, **kwargs):
@@ -105,6 +106,32 @@ def test_useless_opener_is_followed_by_the_next(site, inquire):
         "<button onclick=\"m.style.display='block'\">Request Best Price</button>"
         f'<div id="m" style="display:none">{form(button="Get Quote")}</div>'
     )
+    assert len(site.submissions) == 1
+
+
+def test_button_that_names_its_form_beats_a_chat_button(site, inquire):
+    # Seen on public sites: "Confirm Availability" opened a chat; the form was elsewhere.
+    inquire(
+        "<a href='#' onclick=\"fetch('/inquiry', {method:'POST', body:'chat=1'})\">Confirm Availability</a>"
+        "<button href='/eprice-form.htm?id=1' onclick=\"m.style.display='block'\">Get Today's Price</button>"
+        f'<div id="m" style="display:none">{form()}</div>'
+    )
+    assert len(site.submissions) == 1 and "chat" not in site.submissions[0]
+
+
+def test_opener_waits_for_slow_scripts(site, inquire):
+    # The button is visible at once but does nothing until a slow script has run.
+    site.overrides["/slow.js"] = (200, {}, "b.onclick = () => { m.style.display = 'block' }")
+    inquire(
+        f'<button id="b">Check Availability</button><div id="m" style="display:none">{form()}</div>'
+        "<script>addEventListener('load', () => setTimeout(() => {"
+        "const s = document.createElement('script'); s.src = '/slow.js'; document.body.append(s)}, 50))</script>"
+    )
+    assert len(site.submissions) == 1
+
+
+def test_send_button_can_say_interested(site, inquire):
+    inquire(form(heading="", button="I'm Interested"))
     assert len(site.submissions) == 1
 
 
