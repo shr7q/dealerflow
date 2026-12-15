@@ -4,9 +4,10 @@ from dealerflow import discovery
 from dealerflow.config import build_settings
 from dealerflow.discovery import Link, inventory_score, vehicle_score
 from dealerflow.models import Stage, Status
-from dealerflow.workflow import run
+from dealerflow.workflow import HANDLERS, run
 
 VIN = "1EXAMP1E0TA000001"
+DISCOVERY_STAGES = (Stage.INITIALIZE, Stage.HOMEPAGE, Stage.INVENTORY, Stage.VEHICLE)
 INVENTORY = "https://dealer.example/inventory/new"
 
 
@@ -28,7 +29,8 @@ def discover(site, tmp_path, monkeypatch):
 
     def go(**pages):
         site.overrides.update({"/" + k.replace("__", "/").replace("_", "-"): v for k, v in pages.items()})
-        return run(build_settings(site.url, output_dir=tmp_path, timeout_seconds=5))
+        settings = build_settings(site.url, output_dir=tmp_path, timeout_seconds=5)
+        return run(settings, {s: h for s, h in HANDLERS.items() if s in DISCOVERY_STAGES})
 
     return go
 

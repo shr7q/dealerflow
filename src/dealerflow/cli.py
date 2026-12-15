@@ -29,7 +29,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="dealerflow", description="Test a dealership's new-vehicle inquiry flow.")
     parser.add_argument("url", help="dealership homepage (http or https)")
     parser.add_argument("--dry-run", action="store_true", help="never submit, even if authorized")
-    parser.add_argument("--headed", action="store_true", help="show the browser window")
+    # Some sites refuse a headless browser; see docs/troubleshooting.md.
+    parser.add_argument("--headed", action=argparse.BooleanOptionalAction, default=True,
+                        help="show the browser window (default: on)")
     parser.add_argument("--timeout", type=_seconds, default=30.0, metavar="SECONDS",
                         help="limit per browser operation (default: 30)")
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts"), metavar="DIR")

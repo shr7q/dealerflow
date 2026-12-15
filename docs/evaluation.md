@@ -28,3 +28,27 @@ inventory of its own. Five more addresses were excluded because they did not
 resolve or were parked domains.
 
 The six successes cover only two website layouts, so they say little about others.
+
+## 2026-12-14: visible browser (after Phase 2)
+
+Three sites refused above were opened once each with `--headed`, view-only.
+
+| Site | Headless | Visible window |
+|---|---|---|
+| schaumburgtoyota.com | 403 | Vehicle page |
+| sewellford.com | 403 | Vehicle page |
+| galpinford.com | 403 | Vehicle page |
+
+## 2026-12-14: form inspection (Phase 3)
+
+Dry runs in a visible window. Buttons that open a form were pressed; nothing was
+typed or sent. All six ended with `DRY_RUN_COMPLETE`.
+
+| Site | Opened with | Form needs a ZIP |
+|---|---|---|
+| longotoyota.com | Confirm Availability | Yes, found |
+| ricart.com | I'm Interested (Confirm Availability showed no form) | No |
+| headquartertoyota.com | Request Best Price | No |
+| earnhardtford.com | Confirm Availability | No |
+| paragonhonda.com | Ask a Question | Yes, found |
+| bobbyrahalhonda.com | Confirm Availability | Yes, found |

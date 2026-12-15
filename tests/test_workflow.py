@@ -46,7 +46,7 @@ def stop(status):
 
 
 def test_unbuilt_stage_is_reported_honestly(site, settings, closed):
-    result = run(settings())
+    result = run(settings(), {s: h for s, h in HANDLERS.items() if s is not Stage.FORM})
     assert (result.stage, result.status) == (Stage.FORM, Status.ERROR)
     assert "not implemented" in result.failure_reason
     assert [r.stage for r in result.stages] == ["INITIALIZE", "HOMEPAGE", "INVENTORY", "VEHICLE", "FORM", "REPORT"]
@@ -55,7 +55,8 @@ def test_unbuilt_stage_is_reported_honestly(site, settings, closed):
 
 
 def test_cli_writes_matching_report(site, tmp_path, capsys):
-    assert main([site.url, "--output-dir", str(tmp_path), "--trace"]) == 1
+    assert main([site.url, "--output-dir", str(tmp_path), "--trace", "--no-headed", "--dry-run"]) == 0
+    assert site.submissions == []
     printed = json.loads(capsys.readouterr().out)
     run_dir = tmp_path / printed["run_id"]
     assert json.loads((run_dir / "result.json").read_text()) == printed
@@ -88,8 +89,10 @@ def test_unapproved_host_never_reaches_submission(site, tmp_path, approved):
 
 
 def test_missing_verdict_is_not_success(settings):
-    result = run(settings(), stubbed())
+    result = run(settings(), stubbed(SUBMISSION=lambda ctx: "stub"))
     assert result.status is Status.ERROR
+    # Once something was really sent, the same gap must read as unconfirmed.
+    assert run(settings(), stubbed()).status is Status.SUBMITTED_UNCONFIRMED
 
 
 @pytest.mark.parametrize(

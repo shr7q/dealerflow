@@ -11,8 +11,9 @@ from pathlib import Path
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from dealerflow.browser import BrowserSession, first_line, goto
-from dealerflow.config import Settings, is_loopback
+from dealerflow.config import FIXTURE_CONTACT, Settings, is_loopback
 from dealerflow.discovery import Discovery
+from dealerflow.forms import InquiryForm, fill_form, find_form, send_once
 from dealerflow.models import Mode, RunResult, Stage, StageRecord, StageStop, Status
 from dealerflow.reporting import write_report
 
@@ -25,6 +26,7 @@ class RunContext:
     result: RunResult
     session: BrowserSession
     run_dir: Path
+    form: InquiryForm | None = None
 
 
 # Returns a short detail to record, or raises StageStop to end the run.
@@ -63,6 +65,13 @@ def open_vehicle(ctx: RunContext) -> str:
     return f"opened {ctx.result.vehicle_url}"
 
 
+def inspect_form(ctx: RunContext) -> str:
+    ctx.form = find_form(ctx.session.page, ctx.settings.timeout_seconds)
+    kinds = ", ".join(field.kind for field in ctx.form.fields)
+    terms = "; sending implies agreeing to its terms" if ctx.form.implied_terms else ""
+    return f"found {ctx.form.purpose!r} ({kinds}){terms}"
+
+
 def authorize(ctx: RunContext) -> str:
     """The only gate to SUBMISSION."""
     settings = ctx.settings
@@ -79,12 +88,22 @@ def authorize(ctx: RunContext) -> str:
     )
 
 
+def submit(ctx: RunContext) -> str:
+    live = ctx.settings.live
+    contact = live.contact if ctx.settings.mode is Mode.AUTHORIZED_LIVE else FIXTURE_CONTACT
+    fill_form(ctx.form, contact)
+    send_once(ctx.form, ctx.result)
+    return "submit pressed once"
+
+
 HANDLERS: dict[Stage, StageHandler] = {
     Stage.INITIALIZE: initialize,
     Stage.HOMEPAGE: open_homepage,
     Stage.INVENTORY: open_inventory,
     Stage.VEHICLE: open_vehicle,
+    Stage.FORM: inspect_form,
     Stage.AUTHORIZATION: authorize,
+    Stage.SUBMISSION: submit,
 }
 
 
@@ -126,6 +145,9 @@ def _run_stage(stage: Stage, handler: StageHandler | None, ctx: RunContext) -> b
     else:
         _record(result, stage, True, started, detail)
         return True
+    if result.submission_attempted and result.status in (Status.ERROR, Status.TIMEOUT):
+        # The inquiry may have arrived, so this must never read as "not sent".
+        result.status = Status.SUBMITTED_UNCONFIRMED
     completed = result.status.exit_code == 0  # e.g. a dry run stopping on purpose
     if not completed:
         result.failure_reason = detail

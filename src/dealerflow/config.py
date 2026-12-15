@@ -24,6 +24,9 @@ class Contact:
     email: str = field(repr=False)
 
 
+FIXTURE_CONTACT = Contact("Synthetic", "Person", "555-555-0100", "synthetic@example.test")
+
+
 @dataclass(frozen=True)
 class LiveConfig:
     authorized_by: str

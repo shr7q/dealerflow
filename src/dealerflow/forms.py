@@ -1,0 +1,388 @@
+"""Finds the vehicle inquiry form, then (separately) fills and sends it once.
+
+Finding never types anything. Some pages capture fields as they are filled, so
+contact details are only typed after the AUTHORIZATION stage has passed.
+"""
+
+import logging
+import re
+import time
+from dataclasses import dataclass
+
+from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import Frame, Locator, Page
+
+from dealerflow.browser import first_line, goto
+from dealerflow.config import Contact
+from dealerflow.discovery import CONTENT_WAIT_SECONDS, words
+from dealerflow.models import RunResult, StageStop, Status
+
+log = logging.getLogger(__name__)
+
+MAX_OPENERS = 4  # buttons tried to reveal a form
+FORM_WAIT_SECONDS = 5.0
+CLICK_TIMEOUT_MS = 5_000
+CONTAINERS = "form, dialog, [role=dialog]"
+FIELDS = "input:not([type=hidden]), select, textarea"
+BUTTONS = "button, input[type=submit], [role=button]"
+OPENERS = "a, button, [role=button]"
+
+INQUIRY = re.compile(
+    r"\b(availab\w*|inquir\w*|enquir\w*|interested|question|quote|e ?price|best price|"
+    r"more info\w*|information|details|about this|contact|message|lead)\b"
+)
+OTHER_PURPOSE = re.compile(
+    r"\b(share|friends?|newsletter|subscribe|sign ?up|sign in|log ?in|password|test ?drive|"
+    r"schedule|appointment|service|parts|financ\w*|credit|pre ?qualif\w*|pre ?approv\w*|"
+    r"trade|apprais\w*|cash offer|sell|careers?|employment|text me|search|track|alerts?)\b"
+)
+OPENER_SCORES = (
+    (re.compile(r"\b(confirm|check|verify) availability\b"), 50),
+    (re.compile(r"\b(ask|have) (us )?(a |any )?questions?\b|\binterested\b|\b[ei]nquir\w*\b"), 45),
+    (re.compile(r"\b(request|get|more) (more )?(info|information)\b"), 45),
+    (re.compile(r"\b(quote|e ?price|(best|internet|lowest|door|sale) price)\b"), 35),
+    (re.compile(r"\bget details\b"), 25),
+    (re.compile(r"\b(contact|email|message) (us|dealer|seller)\b"), 15),
+)
+NOT_AN_OPENER = re.compile(r"\b(payments?|lease|call|chat|text|directions|drop|save|60 second)\b")
+SEND = re.compile(
+    r"\b(submit|send|get|request|confirm|check|ask|contact|inquire)\b"
+)
+NOT_SEND = re.compile(r"\b(close|cancel|reset|clear|back|next|continue|upload|call)\b")
+CONSENT = re.compile(r"\b(agree|consent|receive|opt in|subscribe|offers|marketing|text messages?)\b")
+IMPLIED_TERMS = re.compile(r"\bby (submitting|clicking|providing|pressing)\b(?! this box)", re.I)
+DECLINE_COOKIES = re.compile(r"^\s*(deny|reject|decline)\b|necessary (cookies )?only", re.I)
+STATE_ZIP = re.compile(
+    r"\b(?:A[KLRZ]|C[AOT]|D[CE]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|PA|RI|"
+    r"S[CD]|T[NX]|UT|V[AT]|W[AIVY])\.?,?\s+(\d{5})(?:-\d{4})?\b"
+)
+
+DESCRIBE = """(els, [FIELDS, BUTTONS]) => els.map((el, index) => {
+  const shown = e => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
+  const text = e => (e.innerText || e.value || '').replace(/\\s+/g, ' ').trim();
+  const modal = el.closest('dialog, [role=dialog], .modal') || el;
+  const byId = id => id ? (el.getRootNode().getElementById?.(id)?.innerText || '') : '';
+  return {
+    index, is_form: el.tagName === 'FORM', shown: shown(el),
+    names: [el.id, el.className, el.getAttribute('name'), modal.id].filter(x => typeof x === 'string').join(' '),
+    headings: [...modal.querySelectorAll('h1,h2,h3,h4,h5,legend,.modal-title')].filter(shown).map(text)
+      .concat([el, modal].map(e => (e.getAttribute('aria-label') || '') + ' ' + byId(e.getAttribute('aria-labelledby'))))
+      .join(' '),
+    text: text(el),
+    fields: [...el.querySelectorAll(FIELDS)].map((f, i) => ({
+      index: i, tag: f.tagName.toLowerCase(), type: f.type || '', value: f.value || '', checked: !!f.checked,
+      group: f.name || '',
+      label: [...(f.labels || [])].map(text).join(' ') || f.getAttribute('aria-label') || byId(f.getAttribute('aria-labelledby')) || f.placeholder || '',
+      hints: [f.name, f.id, f.autocomplete, f.placeholder].filter(Boolean).join(' '),
+      required: f.required || f.getAttribute('aria-required') === 'true',
+      // Styled checkboxes often hide the input and show only its label.
+      shown: !f.disabled && (shown(f) || (['checkbox', 'radio'].includes(f.type) && [...(f.labels || [])].some(shown))),
+    })),
+    buttons: [...el.querySelectorAll(BUTTONS)].map((b, i) => (
+      {index: i, text: text(b) || b.getAttribute('aria-label') || '', submit: b.type === 'submit', shown: shown(b)})),
+  };
+})"""
+
+
+@dataclass(frozen=True)
+class Field:
+    index: int
+    kind: str
+    required: bool
+
+
+@dataclass(frozen=True)
+class InquiryForm:
+    frame: Frame
+    index: int
+    purpose: str
+    fields: tuple[Field, ...]
+    submit_index: int
+    opt_outs: tuple[int, ...]  # pre-ticked marketing boxes to untick
+    zip_code: str | None
+    implied_terms: bool
+
+    @property
+    def container(self) -> Locator:
+        return self.frame.locator(CONTAINERS).nth(self.index)
+
+
+def split_words(value: str) -> str:
+    return words(re.sub(r"([a-z])([A-Z])", r"\1 \2", value))
+
+
+def field_kind(field: dict) -> str | None:
+    """Map a field to contact data by what it is called, not only by its type."""
+    if field["type"] in ("checkbox", "radio", "file", "password", "submit", "button", "image"):
+        return None
+    name = split_words(f"{field['label']} {field['hints']}")
+    if re.search(r"\b(zip|zipcode|postal)\b", name):  # some sites type this as "tel"
+        return "zip"
+    if field["type"] == "email" or re.search(r"\be ?mail\b", name):
+        return "email"
+    if field["type"] == "tel" or re.search(r"\b(phone|telephone|mobile|cell)\b", name):
+        return "phone"
+    if field["tag"] == "textarea":
+        return "comments"
+    if field["tag"] == "select":
+        return None
+    if re.search(r"\b(first|fname|firstname|given)\b", name):
+        return "first_name"
+    if re.search(r"\b(last|lname|lastname|surname|family)\b", name):
+        return "last_name"
+    if re.search(r"\b(full |your )?name\b", name) and not re.search(r"\b(company|user)\b", name):
+        return "full_name"
+    return None
+
+
+def is_required(field: dict) -> bool:
+    return field["required"] or "*" in field["label"]
+
+
+def form_score(raw: dict) -> int:
+    """How clearly this is a vehicle inquiry. Zero means it is not one."""
+    shown = [f for f in raw["fields"] if f["shown"]]
+    kinds = {field_kind(f) for f in shown}
+    submit = pick_submit(raw["buttons"])
+    if not raw["shown"] or submit is None or any(f["type"] == "password" for f in shown):
+        return 0
+    if not kinds & {"email", "phone"} or not kinds & {"first_name", "full_name"}:
+        return 0
+    said = split_words(f"{raw['headings']} {submit['text']}")
+    if OTHER_PURPOSE.search(f"{said} {split_words(raw['names'])}"):
+        return 0
+    evidence = {m.group() for m in INQUIRY.finditer(said)}
+    if not evidence and not INQUIRY.search(split_words(raw["names"])):
+        return 0
+    return 10 + 10 * len(evidence) + 5 * raw["is_form"] + 5 * ("comments" in kinds)
+
+
+def pick_submit(buttons: list[dict]) -> dict | None:
+    usable = [
+        b for b in buttons
+        if b["shown"] and SEND.search(words(b["text"])) and not NOT_SEND.search(words(b["text"]))
+    ]
+    return max(usable, key=lambda b: b["submit"], default=None)
+
+
+def opener_score(text: str) -> int:
+    label = words(text)
+    if not label or len(label.split()) > 7:
+        return 0
+    if OTHER_PURPOSE.search(label) or NOT_AN_OPENER.search(label):
+        return 0
+    return max((score for pattern, score in OPENER_SCORES if pattern.search(label)), default=0)
+
+
+def dealer_zip(page: Page) -> str | None:
+    """The dealership's ZIP if the page states exactly one; never a guess."""
+    structured = page.locator('script[type="application/ld+json"]').all_text_contents()
+    found = set(re.findall(r'"postalCode"\s*:\s*"?(\d{5})', " ".join(structured)))
+    if not found:
+        found = set(STATE_ZIP.findall(page.locator("body").inner_text()))
+    return found.pop() if len(found) == 1 else None
+
+
+# --- Finding ---------------------------------------------------------------
+
+
+def find_form(page: Page, timeout_seconds: float) -> InquiryForm:
+    """Return the visible inquiry form, opening it first if a button hides it."""
+    vehicle_url = page.url
+    _decline_cookies(page)
+    best = _wait_for_form(page, min(timeout_seconds, CONTENT_WAIT_SECONDS), or_opener=True)
+    tried: set[str] = set()
+    while best is None and len(tried) < MAX_OPENERS:
+        opener = _next_opener(page, tried)
+        if opener is None:
+            break
+        text, button = opener
+        tried.add(text)
+        log.info("  opening %r", text)
+        _click_opener(button)
+        best = _wait_for_form(page, min(timeout_seconds, FORM_WAIT_SECONDS))
+        for extra in page.context.pages:
+            if extra != page:
+                extra.close()
+        if best is None:
+            goto(page, vehicle_url)  # clear whatever that button opened
+            _wait_for_form(page, min(timeout_seconds, FORM_WAIT_SECONDS), or_opener=True)
+    if best is None:
+        tried_text = ", ".join(sorted(tried)) or "none"
+        raise StageStop(
+            Status.FORM_NOT_FOUND, f"no vehicle inquiry form (buttons tried: {tried_text})"
+        )
+    return _plan(page, *best)
+
+
+def _best_form(page: Page) -> tuple[Frame, dict] | None:
+    found = []
+    for frame in page.frames:
+        try:
+            if frame != page.main_frame and not frame.frame_element().is_visible():
+                continue
+            raws = frame.locator(CONTAINERS).evaluate_all(DESCRIBE, [FIELDS, BUTTONS])
+        except PlaywrightError as exc:  # frames come and go while a page loads
+            log.debug("frame skipped: %s", first_line(exc))
+            continue
+        found += [(form_score(raw), frame, raw) for raw in raws]
+    score, frame, raw = max(found, key=lambda f: f[0], default=(0, None, None))
+    return (frame, raw) if score else None
+
+
+def _wait_for_form(page: Page, limit: float, or_opener: bool = False):
+    deadline = time.monotonic() + limit
+    while True:
+        if _best_form(page):
+            page.wait_for_timeout(500)  # let a dialog finish rendering
+            if best := _best_form(page):
+                return best
+        if time.monotonic() >= deadline or (or_opener and _next_opener(page, set())):
+            return None
+        page.wait_for_timeout(250)
+
+
+def _next_opener(page: Page, tried: set[str]) -> tuple[str, Locator] | None:
+    buttons = page.locator(OPENERS)
+    raw = buttons.evaluate_all(
+        """els => els.map((e, i) => {
+          const href = e.getAttribute('href') || '';
+          // Only buttons that act on this page; the inquiry must come from here.
+          const local = !href || href.startsWith('#') || href.toLowerCase().startsWith('javascript:');
+          return [i, (e.innerText || e.getAttribute('aria-label') || '').trim(),
+                  local && e.getClientRects().length > 0];
+        })"""
+    )
+    options = [
+        (opener_score(text), -i, words(text)) for i, text, usable in raw
+        if usable and words(text) not in tried
+    ]
+    score, position, text = max(options, default=(0, 0, ""))
+    return (text, buttons.nth(-position)) if score else None
+
+
+def _click_opener(button: Locator) -> None:
+    try:
+        button.click(timeout=CLICK_TIMEOUT_MS)
+    except PlaywrightError as exc:
+        # Usually a banner lying over the button. This click sends nothing.
+        log.debug("plain click failed: %s", first_line(exc))
+        try:
+            button.dispatch_event("click", timeout=CLICK_TIMEOUT_MS)
+        except PlaywrightError as again:
+            log.debug("button not usable: %s", first_line(again))
+
+
+def _decline_cookies(page: Page) -> None:
+    button = page.get_by_role("button", name=DECLINE_COOKIES).first
+    try:
+        if button.is_visible():
+            button.click(timeout=CLICK_TIMEOUT_MS)
+    except PlaywrightError as exc:
+        log.debug("cookie banner left alone: %s", first_line(exc))
+
+
+def _plan(page: Page, frame: Frame, raw: dict) -> InquiryForm:
+    """Decide every value now, so problems surface before anything is typed."""
+    fields, kinds, opt_outs = [], set(), []
+    zip_code = None
+    shown = [f for f in raw["fields"] if f["shown"]]
+    for field in shown:
+        kind, required = field_kind(field), is_required(field)
+        label = " ".join((field["label"] or field["hints"]).split())[:80]
+        if field["type"] == "checkbox":
+            if required and not field["checked"]:
+                raise StageStop(Status.VALIDATION_FAILED, f"form requires ticking: {label}")
+            if field["checked"] and not required and CONSENT.search(words(label)):
+                opt_outs.append(field["index"])
+        elif field["type"] == "radio":
+            group = [f for f in shown if f["type"] == "radio" and f["group"] == field["group"]]
+            if required and not any(f["checked"] for f in group):
+                raise StageStop(Status.VALIDATION_FAILED, f"form requires a choice: {label}")
+        elif kind == "zip":
+            if required:
+                zip_code = dealer_zip(page)
+                if zip_code is None:
+                    raise StageStop(
+                        Status.VALIDATION_FAILED,
+                        "ZIP is required but the dealership's ZIP is not clear from the page",
+                    )
+                fields.append(Field(field["index"], kind, True))
+        elif kind and (required or (kind not in kinds and kind != "comments")):
+            fields.append(Field(field["index"], kind, required))
+            kinds.add(kind)
+        elif kind is None and required and not field["value"]:
+            raise StageStop(Status.VALIDATION_FAILED, f"required field not understood: {label}")
+    submit = pick_submit(raw["buttons"])
+    return InquiryForm(
+        frame=frame,
+        index=raw["index"],
+        purpose=" ".join(f"{raw['headings']} [{submit['text']}]".split())[:120],
+        fields=tuple(fields),
+        submit_index=submit["index"],
+        opt_outs=tuple(opt_outs),
+        zip_code=zip_code,
+        implied_terms=bool(IMPLIED_TERMS.search(raw["text"])),
+    )
+
+
+# --- Sending ---------------------------------------------------------------
+
+
+def fill_form(form: InquiryForm, contact: Contact) -> None:
+    values = {
+        "first_name": contact.first_name,
+        "last_name": contact.last_name,
+        "full_name": f"{contact.first_name} {contact.last_name}",
+        "phone": contact.phone,
+        "email": contact.email,
+        "zip": form.zip_code or "",
+        "comments": "Is this vehicle available?",
+    }
+    inputs = form.container.locator(FIELDS)
+    for field in form.fields:
+        _type(inputs.nth(field.index), field.kind, values[field.kind])
+    for index in form.opt_outs:
+        inputs.nth(index).evaluate("e => { if (e.checked) e.click(); }")
+
+
+def _type(box: Locator, kind: str, value: str) -> None:
+    def accepted() -> bool:
+        actual = box.input_value()
+        if kind == "phone":  # sites reformat numbers as they are typed
+            return re.sub(r"\D", "", actual)[-10:] == re.sub(r"\D", "", value)[-10:]
+        return actual.strip() == value
+
+    box.fill(value)
+    if not accepted():
+        box.fill("")
+        box.press_sequentially(re.sub(r"\D", "", value) if kind == "phone" else value, delay=30)
+        if not accepted():
+            raise StageStop(Status.VALIDATION_FAILED, f"{kind} field did not keep its value")
+
+
+def send_once(form: InquiryForm, result: RunResult) -> None:
+    """Press submit at most once per run. Nothing here is ever retried."""
+    if result.submission_attempted:
+        raise RuntimeError("a submission was already attempted in this run")
+    if _visible_captcha(form):
+        raise StageStop(Status.BLOCKED, "form requires a CAPTCHA")
+    valid = form.container.evaluate("e => e.tagName !== 'FORM' || e.noValidate || e.checkValidity()")
+    if not valid:
+        raise StageStop(Status.VALIDATION_FAILED, "form reports invalid or missing values")
+    button = form.container.locator(BUTTONS).nth(form.submit_index)
+    try:
+        button.click(trial=True, timeout=CLICK_TIMEOUT_MS)  # checks only; does not click
+    except PlaywrightError:
+        raise StageStop(Status.VALIDATION_FAILED, "submit button cannot be pressed") from None
+    result.submission_attempted = True  # set first: a failed click may still have sent
+    button.click(timeout=CLICK_TIMEOUT_MS, no_wait_after=True)
+
+
+def _visible_captcha(form: InquiryForm) -> bool:
+    """A checkbox or puzzle the visitor must solve; invisible widgets do not count."""
+    widgets = form.container.locator(
+        'iframe[src*="recaptcha"]:not([src*="size=invisible"]), iframe[src*="hcaptcha.com"]:not([src*="size=invisible"]), '
+        'iframe[src*="challenges.cloudflare.com"]'
+    )
+    return any(widget.is_visible() for widget in widgets.all())

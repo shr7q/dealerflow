@@ -1,11 +1,17 @@
 # Troubleshooting log
 
-## 1. Most sites refuse the browser (open)
+## 1. Most sites refuse the headless browser (worked on every site retried)
 
-- **Observed:** 16 of 23 sites returned HTTP 403, 15 of them on the first page.
-- **Cause:** not established. Headless mode, the network address and site policy
-  are all possible. No blocked site has been retried with different settings.
-- **Current behavior:** the run stops with `BLOCKED`.
+- **Observed:** with headless Chromium, 16 of 23 sites returned HTTP 403, 15 of
+  them on the first page.
+- **Considered:** headless mode, network address and site policy.
+- **Tried:** three refused sites with different refusal pages were opened once
+  each with `--headed`: same machine, network and code, ordinary visible window.
+- **Result:** all three loaded and reached a vehicle page, which points to
+  headless mode as the cause. The other 13 have not been retried.
+- **Change:** a visible window is now the default; `--no-headed` turns it off.
+- **Limits:** nothing is disguised, and no CAPTCHA is solved. A site that still
+  refuses is reported as `BLOCKED`. Visible mode needs a desktop session.
 
 ## 2. A payment display setting hid every vehicle (fixed)
 

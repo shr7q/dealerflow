@@ -4,9 +4,9 @@ A deterministic command-line tool that walks a dealership website from its
 homepage to a new vehicle's details page, sends one authorized test inquiry and
 reports whether the site confirmed receipt. It makes no LLM calls.
 
-**Status: Phases 0 to 2.** The tool finds the new-vehicle inventory and opens one
-vehicle page. Inquiry forms are not built yet, so a run that gets that far ends
-with `ERROR` at the FORM stage and says so.
+**Status: Phases 0 to 3.** The tool finds a new vehicle, finds its inquiry form and
+can send it once. Receipt checking is not built yet, so every sent inquiry is
+reported as `SUBMITTED_UNCONFIRMED`. Do not run it live until that is done.
 
 See [docs/evaluation.md](docs/evaluation.md) for sites tried and
 [docs/troubleshooting.md](docs/troubleshooting.md) for problems and fixes.
@@ -21,8 +21,12 @@ Requires Python 3.11+.
 
 ## Run
 
-    dealerflow https://dealer.example [--dry-run] [--headed] [--timeout 30]
+    dealerflow https://dealer.example [--dry-run] [--no-headed] [--timeout 30]
                [--output-dir artifacts] [--trace] [--live-config FILE]
+
+A browser window opens by default, because many sites refuse a headless browser.
+Contact details are typed only after authorization passes, so a dry run never
+types anything.
 
 JSON goes to stdout and progress to stderr. Each run also saves `result.json`
 and a screenshot in `artifacts/<run id>/`. Review artifacts before sharing them.
