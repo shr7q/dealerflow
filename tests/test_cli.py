@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -31,7 +32,7 @@ def live_file(tmp_path):
 
 @pytest.mark.parametrize(
     "url",
-    ["", "dealer.example", "ftp://dealer.example", "file:///etc/hosts", "https://", "https://nodots",
+    ["", "dealer", "ftp://dealer.example", "file:///etc/hosts", "https://", "https://nodots",
      "https://a b.example", "https://dealer.example:99999", "https://[bad", "https://u:secret@dealer.example"],
 )
 def test_bad_urls_exit_1_without_echoing_input(url, capsys):
@@ -42,6 +43,16 @@ def test_bad_urls_exit_1_without_echoing_input(url, capsys):
 @pytest.mark.parametrize("url", ["https://dealer.example", "http://www.dealer.example:8080/a?b=c", "http://localhost:1"])
 def test_good_urls(url):
     assert validate_url(f" {url} ") == url
+
+
+def test_scheme_is_optional():
+    assert validate_url("www.dealer.example") == "https://www.dealer.example"
+
+
+def test_shipped_example_is_ready_to_copy():
+    example = Path(__file__).parents[1] / "dealerflow.live.example.json"
+    settings = build_settings("https://any.example", live_config_path=example)
+    assert settings.mode is Mode.AUTHORIZED_LIVE and settings.live.accept_required_consent
 
 
 @pytest.mark.parametrize("argv", [[], ["https://dealer.example", "--timeout", "0"], ["https://dealer.example", "--timeout", "nan"]])

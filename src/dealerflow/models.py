@@ -79,6 +79,7 @@ class RunResult:
     status: Status = Status.ERROR
     elapsed_seconds: float = 0.0
     submission_attempted: bool = False
+    consents_given: list[str] = field(default_factory=list)
     receipt_evidence: str | None = None
     failure_reason: str | None = None
     artifacts: list[str] = field(default_factory=list)

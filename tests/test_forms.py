@@ -1,7 +1,7 @@
 import pytest
 
 from dealerflow import forms
-from dealerflow.config import build_settings
+from dealerflow.config import FIXTURE_CONTACT, LiveConfig, Settings, build_settings
 from dealerflow.forms import field_kind, opener_score, send_once
 from dealerflow.models import RunResult, Mode, Stage, Status
 from dealerflow.workflow import HANDLERS, run
@@ -183,7 +183,7 @@ def test_required_zip(site, inquire, address, expected):
 @pytest.mark.parametrize(
     "extra, reason",
     [
-        ('<label><input type="checkbox" name="tcpa" required> I agree to receive texts</label>', "requires ticking"),
+        ('<label><input type="checkbox" name="age" required> I certify that I own a trade-in</label>', "requires ticking"),
         ('<label>*Timeframe <select name="when"><option value="">Pick</option><option>Now</option></select></label>', "not understood"),
         ('<label><input type="radio" name="how" required> Phone</label>', "requires a choice"),
     ],
@@ -193,6 +193,26 @@ def test_unanswerable_required_fields_stop_the_run(site, inquire, extra, reason)
     assert result.status is Status.VALIDATION_FAILED
     assert reason in result.failure_reason
     assert site.submissions == []
+
+
+CONSENT_BOX = '<label><input type="checkbox" name="sms" aria-required="true"> I agree to receive texts</label>'
+
+
+def test_required_consent_is_ticked_and_reported(site, inquire):
+    result = inquire(form(CONSENT_BOX))
+    assert site.submissions[0]["sms"] == "on"
+    assert result.consents_given == ["I agree to receive texts"]
+
+
+def test_required_consent_needs_permission_in_live_config(site, tmp_path):
+    live = LiveConfig("Synthetic Approver", frozenset({"*"}), FIXTURE_CONTACT)
+    page = f"<title>New 2026 Roadster</title><h1>New 2026 Roadster</h1>Stock #: 1 {form(CONSENT_BOX)}"
+    site.overrides[CAR] = (200, {}, page)
+    # Live mode is forced here, but the page is still the local fixture.
+    settings = Settings(site.url, Mode.AUTHORIZED_LIVE, timeout_seconds=5, output_dir=tmp_path, live=live)
+    result = run(settings)
+    assert result.status is Status.VALIDATION_FAILED and "requires consent" in result.failure_reason
+    assert site.submissions == [] and result.consents_given == []
 
 
 @pytest.mark.parametrize(

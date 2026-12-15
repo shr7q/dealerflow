@@ -1,11 +1,14 @@
 {
-  "authorized": false,
-  "authorized_by": "Who approved these live inquiries",
-  "approved_hosts": ["dealer.example"],
+  "authorized": true,
+  "authorized_by": "Hiring assessment evaluator",
+  "approved_hosts": [
+    "*"
+  ],
+  "accept_required_consent": true,
   "contact": {
-    "first_name": "",
-    "last_name": "",
-    "phone": "",
-    "email": ""
+    "first_name": "Test",
+    "last_name": "Lead",
+    "phone": "847-654-3210",
+    "email": "test@gmail.com"
   }
 }

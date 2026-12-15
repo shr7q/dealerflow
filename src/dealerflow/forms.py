@@ -108,6 +108,7 @@ class InquiryForm:
     fields: tuple[Field, ...]
     submit_index: int
     choices: tuple[tuple[int, str | None], ...]  # "contact me by email"; option for a select
+    consents: tuple[tuple[int, str], ...]  # required consent boxes and their wording
     opt_outs: tuple[int, ...]  # pre-ticked marketing boxes to untick
     zip_code: str | None
     implied_terms: bool
@@ -352,7 +353,7 @@ def _decline_cookies(page: Page) -> None:
 
 def _plan(page: Page, frame: Frame, raw: dict) -> InquiryForm:
     """Decide every value now, so problems surface before anything is typed."""
-    fields, kinds, opt_outs = [], set(), []
+    fields, kinds, opt_outs, consents = [], set(), [], []
     choices: dict[int, str | None] = {}
     zip_code = None
     shown = [f for f in raw["fields"] if f["shown"]]
@@ -361,7 +362,10 @@ def _plan(page: Page, frame: Frame, raw: dict) -> InquiryForm:
         label = " ".join((field["label"] or field["hints"]).split())[:80]
         if field["type"] == "checkbox":
             if required and not field["checked"]:
-                raise StageStop(Status.VALIDATION_FAILED, f"form requires ticking: {label}")
+                # Only consent may be given, never another declaration.
+                if not CONSENT.search(words(field["label"])):
+                    raise StageStop(Status.VALIDATION_FAILED, f"form requires ticking: {label}")
+                consents.append((field["index"], " ".join(field["label"].split())[:300]))
             if field["checked"] and not required and CONSENT.search(words(label)):
                 opt_outs.append(field["index"])
         elif field["type"] == "radio":
@@ -399,6 +403,7 @@ def _plan(page: Page, frame: Frame, raw: dict) -> InquiryForm:
         fields=tuple(fields),
         submit_index=submit["index"],
         choices=tuple(choices.items()),
+        consents=tuple(consents),
         opt_outs=tuple(opt_outs),
         zip_code=zip_code,
         implied_terms=bool(IMPLIED_TERMS.search(raw["text"])),
@@ -426,6 +431,10 @@ def fill_form(form: InquiryForm, contact: Contact) -> None:
             inputs.nth(index).evaluate("e => e.click()")  # the real radio is often hidden
         else:
             inputs.nth(index).select_option(option)
+    for index, _ in form.consents:
+        inputs.nth(index).evaluate("e => { if (!e.checked) e.click(); }")
+        if not inputs.nth(index).is_checked():
+            raise StageStop(Status.VALIDATION_FAILED, "required consent box did not stay ticked")
     for index in form.opt_outs:
         inputs.nth(index).evaluate("e => { if (e.checked) e.click(); }")
 

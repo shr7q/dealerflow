@@ -85,7 +85,8 @@ def inspect_form(ctx: RunContext) -> str:
     ctx.form = find_form(page, ctx.settings.timeout_seconds, on_miss)
     kinds = ", ".join(field.kind for field in ctx.form.fields)
     terms = "; sending implies agreeing to its terms" if ctx.form.implied_terms else ""
-    return f"found {ctx.form.purpose!r} ({kinds}){terms}"
+    boxes = f"; {len(ctx.form.consents)} required consent box(es)" if ctx.form.consents else ""
+    return f"found {ctx.form.purpose!r} ({kinds}){terms}{boxes}"
 
 
 def authorize(ctx: RunContext) -> str:
@@ -105,7 +106,13 @@ def authorize(ctx: RunContext) -> str:
 
 
 def submit(ctx: RunContext) -> str:
+    live = ctx.settings.live
+    if ctx.form.consents and live and not live.accept_required_consent:
+        raise StageStop(
+            Status.VALIDATION_FAILED, f"form requires consent: {ctx.form.consents[0][1]}"
+        )
     fill_form(ctx.form, ctx.contact)
+    ctx.result.consents_given = [wording for _, wording in ctx.form.consents]
     ctx.text_before = visible_lines(ctx.session.page)
     send_once(ctx.form, ctx.result)
     return "submit pressed once"

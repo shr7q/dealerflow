@@ -2,6 +2,7 @@
 
 import ipaddress
 import json
+import re
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -32,6 +33,7 @@ class LiveConfig:
     authorized_by: str
     approved_hosts: frozenset[str]
     contact: Contact
+    accept_required_consent: bool = False
 
     def approves(self, url: str) -> bool:
         return "*" in self.approved_hosts or host_of(url) in self.approved_hosts
@@ -70,6 +72,8 @@ def is_loopback(url: str) -> bool:
 def validate_url(raw: str) -> str:
     # Messages never echo the input: it could contain credentials.
     url = raw.strip()
+    if re.fullmatch(r"[\w-]+(\.[\w-]+)+(/\S*)?", url):  # typed without a scheme
+        url = f"https://{url}"
     try:
         parts = urlsplit(url)
         parts.port  # raises ValueError when out of range
@@ -112,10 +116,14 @@ def load_live_config(path: Path) -> LiveConfig | None:
     contact = data.get("contact")
     if not isinstance(contact, dict):
         raise ConfigError(f"{path}: contact must be an object")
+    consent = data.get("accept_required_consent", False)
+    if not isinstance(consent, bool):
+        raise ConfigError(f"{path}: accept_required_consent must be true or false")
     return LiveConfig(
         authorized_by=text(data, "authorized_by"),
         approved_hosts=frozenset(_normalize_host(h.strip()) for h in hosts),
         contact=Contact(**{f.name: text(contact, f.name) for f in fields(Contact)}),
+        accept_required_consent=consent,
     )
 
 

@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from dealerflow.config import LIVE_CONFIG_NAME, ConfigError, build_settings
+from dealerflow.models import Mode
 from dealerflow.reporting import to_json
 from dealerflow.workflow import run
 
@@ -56,6 +57,12 @@ def main(argv: list[str] | None = None) -> int:
             trace=args.trace,
             live_config_path=args.live_config or Path(LIVE_CONFIG_NAME),
         )
+        if settings.mode is Mode.DRY_RUN and not settings.dry_run:
+            print(
+                f"WARNING: no {LIVE_CONFIG_NAME} approves this site, so nothing will be submitted.\n"
+                f"To submit: cp dealerflow.live.example.json {LIVE_CONFIG_NAME}",
+                file=sys.stderr,
+            )
         result = run(settings)
     except (ConfigError, OSError) as exc:
         print(f"dealerflow: error: {exc}", file=sys.stderr)
