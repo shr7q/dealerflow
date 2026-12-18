@@ -67,7 +67,24 @@ These sites were chosen because an earlier dry run had reached a form on each, s
 7 of 10 is not a forecast for unseen sites. In a separate dry run on 10 unseen
 sites, 7 reached a usable form. Full log: [docs/evaluation.md](docs/evaluation.md).
 
-## A blocker, and what we did
+## Blockers, and what we did
+
+### 1. Most sites refused the browser
+
+The first version ran Chromium headless, the usual default for automation. On 16
+of the first 23 dealership sites, the homepage or a later page returned HTTP 403.
+
+- **What we tried next:** the refusal pages differed, so the cause could have been
+  the network, the sites' policies or headless mode. We changed one thing only:
+  three refused sites were opened once each, with the same machine, network and
+  code, in an ordinary visible browser window.
+- **How we checked it:** all three loaded and reached a vehicle page, which points
+  to headless mode. We then opened the other 13 the same way, and every homepage
+  loaded; one site still refused a later page. A visible window is now the
+  default (`--no-headed` turns it off). Nothing is disguised and no CAPTCHA is
+  solved: a site that still refuses is reported as `BLOCKED`.
+
+### 2. A promotion covered the submit button
 
 On subaruofportland.com the form was filled in, but the tool stopped with "submit
 button cannot be pressed". The saved screenshot showed that a gift-card promotion
@@ -81,8 +98,7 @@ had opened over the form.
   and the site replied "We have received your information and a representative
   will contact you shortly."
 
-More problems, including sites that refuse a headless browser, are in
-[docs/troubleshooting.md](docs/troubleshooting.md).
+More problems and fixes are in [docs/troubleshooting.md](docs/troubleshooting.md).
 
 ## Assumptions and limits
 
